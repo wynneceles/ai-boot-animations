@@ -163,9 +163,12 @@ struct TargetWindow {
     let coveredByOtherApp: Bool
     let fullyCovered: Bool
     let overlayNeedsOrdering: Bool
+    /// 目标 App 自己的选文件面板、sheet、对话框排在主窗口前面并压着它：浮层要让到这些小窗下面
+    let ownDialogAbove: Bool
 }
 
-func findTargetWindow(pid: pid_t, overlayNumber: Int? = nil) -> TargetWindow? {
+/// preferred：上次跟随的窗口号。它还在屏上就继续跟它，不因为弹出更大的同 App 窗口（选文件面板等）就换目标
+func findTargetWindow(pid: pid_t, overlayNumber: Int? = nil, preferred: Int? = nil) -> TargetWindow? {
     guard let list = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements],
                                                 kCGNullWindowID) as? [[String: Any]] else { return nil }
     var best: (Int, CGRect)?
@@ -177,6 +180,7 @@ func findTargetWindow(pid: pid_t, overlayNumber: Int? = nil) -> TargetWindow? {
         if let a = w[kCGWindowAlpha as String] as? Double, a <= 0 { continue }
         let r = CGRect(x: b["X"] ?? 0, y: b["Y"] ?? 0, width: b["Width"] ?? 0, height: b["Height"] ?? 0)
         if r.width < 300 || r.height < 200 { continue }
+        if num == preferred { best = (num, r); break }
         if best == nil || r.width * r.height > best!.1.width * best!.1.height { best = (num, r) }
     }
     guard let (num, r) = best, let primary = NSScreen.screens.first else { return nil }
@@ -186,15 +190,25 @@ func findTargetWindow(pid: pid_t, overlayNumber: Int? = nil) -> TargetWindow? {
     var fullyCovered = false
     var overlayAboveTarget = false
     var coveringWindowBelowOverlay = false
+    var ownDialog = false
     for w in list {
         let number = w[kCGWindowNumber as String] as? Int
         if number == num { break }
         if let overlayNumber, number == overlayNumber { overlayAboveTarget = true }
-        guard let owner = w[kCGWindowOwnerPID as String] as? Int32, owner != pid, owner != me,
+        guard let owner = w[kCGWindowOwnerPID as String] as? Int32, owner != me,
               (w[kCGWindowLayer as String] as? Int) == 0,
               let b = w[kCGWindowBounds as String] as? [String: CGFloat] else { continue }
         if let a = w[kCGWindowAlpha as String] as? Double, a <= 0 { continue }
         let bounds = CGRect(x: b["X"] ?? 0, y: b["Y"] ?? 0, width: b["Width"] ?? 0, height: b["Height"] ?? 0)
+        if owner == pid {
+            // 同 App 的小窗（选文件面板、sheet、对话框）排在主窗口前面且真压着它；太小的辅助窗口不算
+            let overlap = bounds.intersection(r)
+            if bounds.width >= 80, bounds.height >= 40, overlap.width >= 20, overlap.height >= 20 {
+                ownDialog = true
+                if overlayAboveTarget { coveringWindowBelowOverlay = true }
+            }
+            continue
+        }
         if bounds.intersects(r) {
             covered = true
             if overlayAboveTarget { coveringWindowBelowOverlay = true }
@@ -205,7 +219,8 @@ func findTargetWindow(pid: pid_t, overlayNumber: Int? = nil) -> TargetWindow? {
     let y = primary.frame.height - r.origin.y - r.height
     return TargetWindow(number: num, cocoaFrame: NSRect(x: r.origin.x, y: y, width: r.width, height: r.height),
                         coveredByOtherApp: covered, fullyCovered: fullyCovered,
-                        overlayNeedsOrdering: !overlayAboveTarget || coveringWindowBelowOverlay)
+                        overlayNeedsOrdering: !overlayAboveTarget || coveringWindowBelowOverlay,
+                        ownDialogAbove: ownDialog)
 }
 
 // MARK: - 把开屏和循环拼成一条时间线，放到末尾后跳回循环开始处
@@ -379,6 +394,7 @@ final class Show {
     var inLoopAudio = false
     var endObserver: NSObjectProtocol?
     var lastTarget = -1
+    var lastOwnDialog = false
     var lastFrame = NSRect.zero
     var sysAnim = false          // 窗口在做系统动画（最小化、还原、缩放、分屏）时浮层先藏起来
     var stableSince = Date()
@@ -388,6 +404,7 @@ final class Show {
          timeline: Timeline, cornerRadius: CGFloat, onDone: @escaping (Show) -> Void) {
         self.pid = pid; self.config = config; self.withIntro = withIntro; self.onDone = onDone
         self.timeline = timeline
+        lastTarget = target.number   // 从一开始就粘住这个窗口
         item = AVPlayerItem(asset: timeline.asset)
         if withIntro { item.add(videoOut) }   // 点「跳过」时用来截当前这一帧做淡出
 
@@ -553,7 +570,8 @@ final class Show {
 
     /// 跟着 ChatGPT 窗口移动/缩放，并保持正好压在它上面（不会盖到别的 App 的窗口）
     private func follow() -> TimeInterval {
-        guard let t = findTargetWindow(pid: pid, overlayNumber: overlay.windowNumber) else {
+        guard let t = findTargetWindow(pid: pid, overlayNumber: overlay.windowNumber,
+                                       preferred: lastTarget >= 0 ? lastTarget : nil) else {
             if overlay.isVisible { overlay.orderOut(nil) }
             sysAnim = true; stableSince = Date()   // 再出现时多半是从 Dock 还原的动画，等停稳再露面
             if NSRunningApplication(processIdentifier: pid) == nil { finish(fast: true) }
@@ -586,7 +604,9 @@ final class Show {
         let frontPID = NSWorkspace.shared.frontmostApplication?.processIdentifier ?? -1
         // 别的 App 刚到前台的 0.3 秒内先不升（它的窗口可能正要盖上来，窗口列表还没反映）；ChatGPT 自己在前台不受限
         let otherJustActivated = frontPID != pid && Date().timeIntervalSince(lastOtherActivation) < 0.3
-        let level: NSWindow.Level = !t.coveredByOtherApp && !otherJustActivated ? .floating : .normal
+        // App 自己弹出选文件面板、对话框时也降回普通层级、紧贴主窗口上方，让这些小窗露在浮层上面；关掉后恢复
+        if t.ownDialogAbove != lastOwnDialog { lastOwnDialog = t.ownDialogAbove; log(t.ownDialogAbove ? "App 弹出对话框，浮层让到它下面" : "对话框关了，浮层恢复") }
+        let level: NSWindow.Level = !t.coveredByOtherApp && !t.ownDialogAbove && !otherJustActivated ? .floating : .normal
         // 先把层级定好再显示，直接排到最终位置，不经过「先到最前面、再退回 ChatGPT 上方」的中间状态
         let levelChanged = overlay.level != level
         if levelChanged {
