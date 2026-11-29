@@ -165,6 +165,9 @@ struct TargetWindow {
     let overlayNeedsOrdering: Bool
     /// 目标 App 自己的选文件面板、sheet、对话框排在主窗口前面并压着它：浮层要让到这些小窗下面
     let ownDialogAbove: Bool
+    /// 最上面那个压着主窗口的同 App 小窗的窗口号，以及浮层此刻是不是排在它上面（sheet 挂在主窗口上，排在主窗口上方会连 sheet 一起盖住）
+    let ownDialogNumber: Int?
+    let overlayAboveDialog: Bool
 }
 
 /// preferred：上次跟随的窗口号。它还在屏上就继续跟它，不因为弹出更大的同 App 窗口（选文件面板等）就换目标
@@ -191,10 +194,13 @@ func findTargetWindow(pid: pid_t, overlayNumber: Int? = nil, preferred: Int? = n
     var overlayAboveTarget = false
     var coveringWindowBelowOverlay = false
     var ownDialog = false
+    var dialogNumber: Int?
+    var overlaySeen = false
+    var overlayAboveDialog = false
     for w in list {
         let number = w[kCGWindowNumber as String] as? Int
         if number == num { break }
-        if let overlayNumber, number == overlayNumber { overlayAboveTarget = true }
+        if let overlayNumber, number == overlayNumber { overlayAboveTarget = true; overlaySeen = true }
         guard let owner = w[kCGWindowOwnerPID as String] as? Int32, owner != me,
               (w[kCGWindowLayer as String] as? Int) == 0,
               let b = w[kCGWindowBounds as String] as? [String: CGFloat] else { continue }
@@ -203,8 +209,11 @@ func findTargetWindow(pid: pid_t, overlayNumber: Int? = nil, preferred: Int? = n
         if owner == pid {
             // 同 App 的小窗（选文件面板、sheet、对话框）排在主窗口前面且真压着它；太小的辅助窗口不算
             let overlap = bounds.intersection(r)
-            if bounds.width >= 80, bounds.height >= 40, overlap.width >= 20, overlap.height >= 20 {
+            // 透明度掉到 0.98 以下 = 对话框正在收回/淡出：当它已经关了，浮层马上回来，不等收回动画走完（等完再回来就会先看到一下黑底）
+            let dialogAlpha = w[kCGWindowAlpha as String] as? Double ?? 1
+            if dialogAlpha >= 0.98, bounds.width >= 80, bounds.height >= 40, overlap.width >= 20, overlap.height >= 20 {
                 ownDialog = true
+                if dialogNumber == nil { dialogNumber = number; overlayAboveDialog = overlaySeen }
                 if overlayAboveTarget { coveringWindowBelowOverlay = true }
             }
             continue
@@ -220,7 +229,7 @@ func findTargetWindow(pid: pid_t, overlayNumber: Int? = nil, preferred: Int? = n
     return TargetWindow(number: num, cocoaFrame: NSRect(x: r.origin.x, y: y, width: r.width, height: r.height),
                         coveredByOtherApp: covered, fullyCovered: fullyCovered,
                         overlayNeedsOrdering: !overlayAboveTarget || coveringWindowBelowOverlay,
-                        ownDialogAbove: ownDialog)
+                        ownDialogAbove: ownDialog, ownDialogNumber: dialogNumber, overlayAboveDialog: overlayAboveDialog)
 }
 
 // MARK: - 把开屏和循环拼成一条时间线，放到末尾后跳回循环开始处
@@ -395,6 +404,8 @@ final class Show {
     var endObserver: NSObjectProtocol?
     var lastTarget = -1
     var lastOwnDialog = false
+    var dialogOrderTries = 0      // 已经试过几次把浮层排到对话框下面
+    var hiddenForDialog = false   // 排不下去（sheet 挂在主窗口上）：对话框开着期间先把浮层藏起来
     var lastFrame = NSRect.zero
     var sysAnim = false          // 窗口在做系统动画（最小化、还原、缩放、分屏）时浮层先藏起来
     var stableSince = Date()
@@ -605,7 +616,27 @@ final class Show {
         // 别的 App 刚到前台的 0.3 秒内先不升（它的窗口可能正要盖上来，窗口列表还没反映）；ChatGPT 自己在前台不受限
         let otherJustActivated = frontPID != pid && Date().timeIntervalSince(lastOtherActivation) < 0.3
         // App 自己弹出选文件面板、对话框时也降回普通层级、紧贴主窗口上方，让这些小窗露在浮层上面；关掉后恢复
-        if t.ownDialogAbove != lastOwnDialog { lastOwnDialog = t.ownDialogAbove; log(t.ownDialogAbove ? "App 弹出对话框，浮层让到它下面" : "对话框关了，浮层恢复") }
+        if t.ownDialogAbove != lastOwnDialog {
+            lastOwnDialog = t.ownDialogAbove; dialogOrderTries = 0
+            log(t.ownDialogAbove ? "App 弹出对话框，浮层让到它下面" : "对话框关了，浮层恢复")
+            if !t.ownDialogAbove && hiddenForDialog { hiddenForDialog = false }   // 下面照常重新显示
+        }
+        if t.ownDialogAbove, let d = t.ownDialogNumber {
+            // 对话框开着：每 1/60 秒查一次，关掉时马上恢复浮动层级（慢了 App 先把主窗口提上来会闪黑）
+            if hiddenForDialog { return 1.0 / 60 }
+            if t.overlayAboveDialog || !overlay.isVisible {
+                if dialogOrderTries >= 2 {
+                    // 排在对话框下面排不进去（sheet 和主窗口是一组）：对话框开着期间先藏起来，不挡选文件
+                    hiddenForDialog = true; overlay.orderOut(nil); log("对话框是挂在主窗口上的，浮层先藏起来")
+                    return 1.0 / 60
+                }
+                dialogOrderTries += 1
+                for w in [overlay, subWin, skipWin] where w.level != .normal { w.level = .normal }
+                overlay.order(.below, relativeTo: d)
+            }
+            if t.number != lastTarget { lastTarget = t.number; log("跟随窗口 \(t.number)") }
+            return 1.0 / 60
+        }
         let level: NSWindow.Level = !t.coveredByOtherApp && !t.ownDialogAbove && !otherJustActivated ? .floating : .normal
         // 先把层级定好再显示，直接排到最终位置，不经过「先到最前面、再退回 ChatGPT 上方」的中间状态
         let levelChanged = overlay.level != level
