@@ -171,7 +171,7 @@ struct TargetWindow {
 }
 
 /// preferred：上次跟随的窗口号。它还在屏上就继续跟它，不因为弹出更大的同 App 窗口（选文件面板等）就换目标
-func findTargetWindow(pid: pid_t, overlayNumber: Int? = nil, preferred: Int? = nil) -> TargetWindow? {
+func findTargetWindow(pid: pid_t, overlayNumber: Int? = nil, preferred: Int? = nil, allowSwitch: Bool = true) -> TargetWindow? {
     guard let list = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements],
                                                 kCGNullWindowID) as? [[String: Any]] else { return nil }
     var best: (Int, CGRect)?
@@ -194,6 +194,7 @@ func findTargetWindow(pid: pid_t, overlayNumber: Int? = nil, preferred: Int? = n
     var overlayAboveTarget = false
     var coveringWindowBelowOverlay = false
     var ownDialog = false
+    var frontMain: Int?   // 排在当前目标前面、又压着它的同 App 大窗：用户点了另一个主窗口
     var dialogNumber: Int?
     var overlaySeen = false
     var overlayAboveDialog = false
@@ -211,6 +212,14 @@ func findTargetWindow(pid: pid_t, overlayNumber: Int? = nil, preferred: Int? = n
             let overlap = bounds.intersection(r)
             // 透明度掉到 0.98 以下 = 对话框正在收回/淡出：当它已经关了，浮层马上回来，不等收回动画走完（等完再回来就会先看到一下黑底）
             let dialogAlpha = w[kCGWindowAlpha as String] as? Double ?? 1
+            // 像对话框的才让：sheet（水平居中、顶边挂在主窗口顶上）或比主窗口小一圈的独立面板。
+            // 两样都不像、又大到能当主窗口 = 用户把同 App 的另一个主窗口提到了前面，改跟它，别把它当对话框
+            let sheetLike = abs(bounds.midX - r.midX) <= 4 && bounds.minY >= r.minY - 2 && bounds.minY <= r.minY + 80
+            let smallPanel = bounds.width <= r.width && bounds.height <= r.height && bounds.width * bounds.height <= r.width * r.height * 0.7
+            if !sheetLike && !smallPanel && dialogAlpha >= 0.98 && bounds.width >= 300 && bounds.height >= 200 && overlap.width >= 20 && overlap.height >= 20 {
+                if frontMain == nil { frontMain = number }
+                continue
+            }
             if dialogAlpha >= 0.98, bounds.width >= 80, bounds.height >= 40, overlap.width >= 20, overlap.height >= 20 {
                 ownDialog = true
                 if dialogNumber == nil { dialogNumber = number; overlayAboveDialog = overlaySeen }
@@ -224,6 +233,7 @@ func findTargetWindow(pid: pid_t, overlayNumber: Int? = nil, preferred: Int? = n
             if bounds.contains(r), (w[kCGWindowAlpha as String] as? Double ?? 1) >= 1 { fullyCovered = true }
         }
     }
+    if allowSwitch, let frontMain { return findTargetWindow(pid: pid, overlayNumber: overlayNumber, preferred: frontMain, allowSwitch: false) }   // 只换一次，不来回递归
     // CG 坐标原点在主屏左上角，Cocoa 在主屏左下角
     let y = primary.frame.height - r.origin.y - r.height
     return TargetWindow(number: num, cocoaFrame: NSRect(x: r.origin.x, y: y, width: r.width, height: r.height),
@@ -403,7 +413,8 @@ final class Show {
     var inLoopAudio = false
     var endObserver: NSObjectProtocol?
     var lastTarget = -1
-    var lastOwnDialog = false
+    var lastDialogKey = ""      // 「主窗口号/对话框号」，没对话框时为空
+    var dialogSince = Date()     // 这个对话框什么时候出现的
     var dialogOrderTries = 0      // 已经试过几次把浮层排到对话框下面
     var hiddenForDialog = false   // 排不下去（sheet 挂在主窗口上）：对话框开着期间先把浮层藏起来
     var lastFrame = NSRect.zero
@@ -585,6 +596,7 @@ final class Show {
                                        preferred: lastTarget >= 0 ? lastTarget : nil) else {
             if overlay.isVisible { overlay.orderOut(nil) }
             sysAnim = true; stableSince = Date()   // 再出现时多半是从 Dock 还原的动画，等停稳再露面
+            hiddenForDialog = false; lastDialogKey = ""   // 目标离屏：对话框状态清掉，回来时重新判断
             if NSRunningApplication(processIdentifier: pid) == nil { finish(fast: true) }
             return 0.1   // 最小化期间查窗口列表很便宜，0.1 秒一查，还原时背景能马上回来
         }
@@ -616,14 +628,18 @@ final class Show {
         // 别的 App 刚到前台的 0.3 秒内先不升（它的窗口可能正要盖上来，窗口列表还没反映）；ChatGPT 自己在前台不受限
         let otherJustActivated = frontPID != pid && Date().timeIntervalSince(lastOtherActivation) < 0.3
         // App 自己弹出选文件面板、对话框时也降回普通层级、紧贴主窗口上方，让这些小窗露在浮层上面；关掉后恢复
-        if t.ownDialogAbove != lastOwnDialog {
-            lastOwnDialog = t.ownDialogAbove; dialogOrderTries = 0
+        let dialogKey = t.ownDialogAbove ? "\(t.number)/\(t.ownDialogNumber ?? -1)" : ""
+        if dialogKey != lastDialogKey {
+            // 连着换了一个对话框、或换了主窗口：隐藏状态和重试次数都从头来，不沿用上一个对话框的
+            if hiddenForDialog && !lastDialogKey.isEmpty && !dialogKey.isEmpty { hiddenForDialog = false }
+            lastDialogKey = dialogKey; dialogOrderTries = 0; dialogSince = Date()
             log(t.ownDialogAbove ? "App 弹出对话框，浮层让到它下面" : "对话框关了，浮层恢复")
             if !t.ownDialogAbove && hiddenForDialog { hiddenForDialog = false }   // 下面照常重新显示
         }
         if t.ownDialogAbove, let d = t.ownDialogNumber {
             // 对话框开着：每 1/60 秒查一次，关掉时马上恢复浮动层级（慢了 App 先把主窗口提上来会闪黑）
-            if hiddenForDialog { return 1.0 / 60 }
+            // 浮层已经藏了：刚弹出的 1 秒内保持快，之后约 15 次/秒（关对话框时晚几十毫秒露面不会闪黑）
+            if hiddenForDialog { return Date().timeIntervalSince(dialogSince) < 1 ? 1.0 / 60 : 1.0 / 15 }
             if t.overlayAboveDialog || !overlay.isVisible {
                 if dialogOrderTries >= 2 {
                     // 排在对话框下面排不进去（sheet 和主窗口是一组）：对话框开着期间先藏起来，不挡选文件
@@ -635,7 +651,7 @@ final class Show {
                 overlay.order(.below, relativeTo: d)
             }
             if t.number != lastTarget { lastTarget = t.number; log("跟随窗口 \(t.number)") }
-            return 1.0 / 60
+            return t.fullyCovered ? 0.5 : 1.0 / 60   // 主窗口被别的 App 整个盖住时不用掐时间
         }
         let level: NSWindow.Level = !t.coveredByOtherApp && !t.ownDialogAbove && !otherJustActivated ? .floating : .normal
         // 先把层级定好再显示，直接排到最终位置，不经过「先到最前面、再退回 ChatGPT 上方」的中间状态
