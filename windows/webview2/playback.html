@@ -1,0 +1,225 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<style>
+    * { box-sizing: border-box; }
+    html, body, #film, video { margin: 0; width: 100%; height: 100%; overflow: hidden; }
+    html, body { background: transparent; }
+    #film, video { position: absolute; inset: 0; }
+    video { object-fit: cover; }
+    #skip {
+        position: absolute; top: 44px; right: 18px; width: 72px; height: 28px;
+        border-radius: 14px; background: #0008; border: 1px solid #fff6; color: white;
+        font: 13px/26px "Microsoft YaHei UI", sans-serif; text-align: center;
+    }
+    @font-face { font-family: Bodoni; src: url("assets/LibreBodoni-Italic.ttf"); font-style: italic; }
+    #caption {
+        position: absolute; bottom: 13%; width: 100%; text-align: center; color: white;
+        font: italic 4vw Bodoni, Georgia, serif; text-shadow: 0 1px 5px black;
+    }
+</style>
+</head>
+<body>
+<div id="film">
+    <video id="loop" muted loop playsinline preload="auto"></video>
+    <video id="intro" playsinline preload="auto"></video>
+</div>
+<div id="skip" hidden>跳过 ›</div>
+<div id="caption"></div>
+<script>
+'use strict';
+const el = id => document.getElementById(id);
+const intro = el('intro'),
+    loop = el('loop'),
+    film = el('film'),
+    skip = el('skip'),
+    caption = el('caption');
+const send = s => chrome.webview.postMessage(s);
+let loopUrl;
+let cfg, revealed = false,
+    switching = false,
+    inLoop = false,
+    paused = false,
+    suspended = false,
+    finishing = false;
+let fadeToken = 0,
+    started = false;
+let lastLoopTime = -1,
+    lastChange = performance.now();
+
+function opacity(value, seconds) {
+    film.style.transition = 'opacity ' + Math.max(0, seconds) + 's ease-in-out';
+    film.style.opacity = Math.min(1, Math.max(0, value));
+}
+
+function fadeAudio(seconds) {
+    const token = ++fadeToken,
+        start = performance.now(),
+        volume = intro.volume;
+
+    function update() {
+        if (token !== fadeToken) return;
+        const progress = Math.min(1, (performance.now() - start) / Math.max(1, seconds * 1000));
+        intro.volume = volume * (1 - progress);
+        if (progress < 1) setTimeout(update, 20);
+    }
+    update();
+}
+
+function finish(seconds) {
+    if (finishing) return;
+    finishing = true;
+    skip.hidden = true;
+    caption.hidden = true;
+    fadeAudio(seconds);
+    opacity(0, seconds);
+    setTimeout(() => send('finished'), seconds * 1000 + 35);
+}
+
+function reveal(quick) {
+    if (revealed || finishing) return;
+    revealed = true;
+    skip.hidden = true;
+    send('revealed');
+    if (!cfg.LoopBackground) {
+        finish(quick ? 0.4 : cfg.FadeDurationSeconds);
+        return;
+    }
+    opacity(cfg.ResidualAlpha, quick ? 0.9 : cfg.FadeDurationSeconds);
+}
+
+function play(video) {
+    if (!paused && !suspended) video.play().catch(err => {
+        if (err.name !== 'AbortError') send('error ' + video.id + ' ' + err.message);
+    });
+}
+
+function handoff(quick) {
+    if (switching || inLoop || finishing) return;
+    reveal(quick);
+    if (finishing) return;
+    if (!loop.hasAttribute('src')) loop.src = loopUrl;
+    switching = true;
+    loop.style.visibility = 'visible';
+    skip.hidden = true;
+    caption.hidden = true;
+    loop.requestVideoFrameCallback(() => {
+        if (finishing) return;
+        inLoop = true;
+        switching = false;
+        intro.style.transition = 'opacity ' + (quick ? 0.9 : 0) + 's';
+        intro.style.opacity = 0;
+        if (quick) fadeAudio(.9);
+        setTimeout(() => {
+            intro.pause();
+            intro.removeAttribute('src');
+            intro.load();
+            intro.hidden = true;
+        }, quick ? 940 : 0);
+        send('loop');
+    });
+    play(loop);
+}
+
+function introFrame() {
+    if (inLoop || finishing) return;
+    const t = intro.currentTime;
+    if (!started) {
+        started = true;
+        send('intro');
+    }
+    if (t >= cfg.FadeStartSeconds) reveal(false);
+    if (!switching && cfg.ShowSubtitles) {
+        const s = cfg.Subtitles.find(s => t >= s.Start && t <= s.End);
+        caption.textContent = s ? s.Text : '';
+        caption.style.fontSize = Math.min(7, Math.max(1, 7 * cfg.SubtitleWidthRatio)) + 'vw';
+        if (s) caption.style.opacity = Math.min(1, (t - s.Start) / Math.max(.01, cfg.SubtitleFadeSeconds), (s
+            .End - t) / Math.max(.01, cfg.SubtitleFadeSeconds));
+    } else caption.textContent = '';
+    intro.requestVideoFrameCallback(introFrame);
+}
+
+function resume() {
+    if (finishing) return;
+    if (paused || suspended) {
+        intro.pause();
+        loop.pause();
+        return;
+    }
+    if (!inLoop && !intro.ended && intro.hasAttribute('src')) play(intro);
+    if (inLoop || switching) play(loop);
+}
+intro.onended = () => handoff(false);
+intro.onerror = () => {
+    if (intro.hasAttribute('src')) {
+        send('intro-error ' + intro.error.message);
+        handoff(true);
+    }
+};
+loop.onerror = () => send('error loop ' + loop.error.message);
+// A sleeping display or a renderer reset can leave the decoder stopped without a media error.
+setInterval(() => {
+    const now = performance.now();
+    if ((!inLoop && !switching) || paused || suspended || finishing || document.hidden ||
+        loop.currentTime !== lastLoopTime) {
+        lastLoopTime = loop.currentTime;
+        lastChange = now;
+        return;
+    }
+    if (now - lastChange > 6000) {
+        lastChange = now;
+        send('error loop playback stalled');
+    }
+}, 1200);
+chrome.webview.addEventListener('message', ev => {
+    const m = ev.data;
+    switch (m.command) {
+        case 'start':
+            loopUrl = m.loop;
+            cfg = m.config;
+            paused = m.paused;
+            suspended = m.suspended;
+            if (!m.withIntro || cfg.LoopBackground) loop.src = m.loop;
+            if (m.withIntro) {
+                film.style.background = 'black';
+                loop.style.visibility = 'hidden';
+                skip.hidden = false;
+                intro.volume = cfg.IntroVolume;
+                intro.src = m.intro;
+                intro.requestVideoFrameCallback(introFrame);
+                play(intro);
+            } else {
+                intro.hidden = true;
+                revealed = true;
+                inLoop = true;
+                opacity(cfg.ResidualAlpha, 0);
+                loop.requestVideoFrameCallback(() => send('loop'));
+                play(loop);
+            }
+            break;
+        case 'config':
+            cfg = m.config;
+            if (!switching && !inLoop && !finishing) intro.volume = cfg.IntroVolume;
+            if (revealed && !finishing) opacity(cfg.ResidualAlpha, 0);
+            break;
+        case 'skip':
+            handoff(true);
+            break;
+        case 'finish':
+            finish(m.seconds);
+            break;
+        case 'pause':
+            paused = m.value;
+            resume();
+            break;
+        case 'suspend':
+            suspended = m.value;
+            resume();
+            break;
+    }
+});
+send('ready');
+</script>
+</body>
+</html>
