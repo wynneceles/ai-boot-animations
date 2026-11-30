@@ -29,6 +29,12 @@ using Microsoft.Win32;
 using WF = System.Windows.Forms;
 using SD = System.Drawing;
 
+#if WEBVIEW2
+using Playback = GPTBootAnimation.IPlayback;
+#else
+using Playback = GPTBootAnimation.Show;
+#endif
+
 namespace GPTBootAnimation
 {
     // ───────────────────────── 配置 ─────────────────────────
@@ -530,6 +536,9 @@ namespace GPTBootAnimation
     }
 
     public class Show
+#if WEBVIEW2
+        : IPlayback
+#endif
     {
         enum Phase { Intro, Revealed, Ending, Done }
         Phase phase = Phase.Intro;
@@ -1598,7 +1607,7 @@ namespace GPTBootAnimation
     {
         public static string AssetsDir = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "assets");
         public Config Config;
-        Show show;
+        Playback show;
         WF.NotifyIcon tray;
         WF.ToolStripMenuItem introItem, loopItem, loopNowItem, pauseItem, gpuItem;
         WF.ToolStripLabel alphaLabel, volLabel;
@@ -1639,6 +1648,9 @@ namespace GPTBootAnimation
             Dev.HeartbeatSec = ArgD("--heartbeat", Dev.HeartbeatSec);
             Dev.PerfSec = ArgD("--perf-log", Dev.PerfSec);
             var om = Arg("--overlay-mode");
+#if WEBVIEW2
+            if (om == "webview2" && WebView2Show.RuntimeAvailable()) Dev.OverlayMode = om;
+#endif
             if (om == "perpixel" || om == "hosted" || om == "opaque") Dev.OverlayMode = om;
             Log.W("启动 " + string.Join(" ", args) + "  程序目录 " + AppDomain.CurrentDomain.BaseDirectory + "  缩放模式 " + Program.DpiMode
                 + "  显卡渲染等级 " + (RenderCapability.Tier >> 16) + "  浮层 " + Dev.OverlayMode);
@@ -1699,8 +1711,14 @@ namespace GPTBootAnimation
         void Start(Target t, bool withIntro)
         {
             if (show != null) show.Teardown();
-            Show s = null;
-            s = new Show(t, Config, withIntro, delegate { if (show == s) show = null; RefreshMenu(); });
+            Playback s = null;
+            Action stopped = delegate { if (show == s) show = null; RefreshMenu(); };
+#if WEBVIEW2
+            if (Dev.OverlayMode == "webview2")
+                s = new WebView2Show(t, Config, withIntro, stopped);
+            else
+#endif
+                s = new Show(t, Config, withIntro, stopped);
             show = s;
             RefreshMenu();
         }
@@ -1774,6 +1792,7 @@ namespace GPTBootAnimation
             if (!GpuPref.Set(pref)) { MessageBox.Show("没改成，详情见日志。", "切换渲染显卡"); return; }
             bool resume = show != null && show.Playing;
             string a = "--restart-after " + Process.GetCurrentProcess().Id + (resume ? " --resume-loop" : "") + (settings != null && settings.IsVisible ? " --settings" : "");
+            if (Dev.OverlayMode == "webview2") a += " --overlay-mode webview2";
             try
             {
                 Process.Start(new ProcessStartInfo(Process.GetCurrentProcess().MainModule.FileName, a) { UseShellExecute = false });
