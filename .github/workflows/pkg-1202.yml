@@ -1,0 +1,53 @@
+# 一次性：给罗电脑真机测打包（PR #17 的 GPT/Gemini、四合一 Windows、静态背景 GPT 预览）。只打包不测试
+name: pkg-1202
+on:
+  push:
+    branches: [ci/pkg-1202]
+  workflow_dispatch:
+jobs:
+  pkg:
+    runs-on: windows-latest
+    timeout-minutes: 30
+    defaults:
+      run:
+        shell: powershell
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/checkout@v4
+        with: { ref: feat/windows-all-in-one, path: aio }
+      - uses: actions/checkout@v4
+        with: { ref: feat/static-background, path: static }
+      - name: video to H.264
+        run: |
+          choco install ffmpeg -y --no-progress | Out-Null
+          $env:Path += ";C:\ProgramData\chocolatey\bin"
+          function T($s, $d) {
+            New-Item -ItemType Directory -Force $d | Out-Null
+            ffmpeg -v error -y -i "$s\intro.mp4" -c:v libx264 -preset veryfast -crf 23 -pix_fmt yuv420p -c:a copy "$d\intro.mp4"
+            ffmpeg -v error -y -i "$s\loop.mp4" -c:v libx264 -preset veryfast -crf 23 -pix_fmt yuv420p -an "$d\loop.mp4"
+          }
+          foreach ($p in 'codex','antigravity') { T "$p\assets" "$p\windows\assets" }
+          T "static\codex\assets" "static\codex\windows\assets"
+          $map = [ordered]@{ claude = 'claude'; gpt = 'codex'; antigravity = 'antigravity'; deepseek = 'deepseek' }
+          foreach ($k in $map.Keys) {
+            $s = "aio\" + $map[$k] + "\assets"; $d = "aio\windows-all-in-one\assets\$k"
+            T $s $d
+            ffmpeg -v error -y -stream_loop 1 -i "$s\loop.mp4" -c:v libx264 -preset veryfast -crf 23 -pix_fmt yuv420p -an "$d\loop-x2.mp4"
+          }
+      - name: build
+        run: |
+          powershell -ExecutionPolicy Bypass -File codex\windows\build.ps1 -Out "$pwd\pkg\pr17-GPT"
+          powershell -ExecutionPolicy Bypass -File antigravity\windows\build.ps1 -Out "$pwd\pkg\pr17-Gemini"
+          powershell -ExecutionPolicy Bypass -File static\codex\windows\build.ps1 -Out "$pwd\pkg\static-GPT"
+          Copy-Item codex\assets\LICENSE.md pkg\pr17-GPT\assets\ -ErrorAction SilentlyContinue
+          Copy-Item antigravity\assets\LICENSE.md pkg\pr17-Gemini\assets\ -ErrorAction SilentlyContinue
+          Copy-Item static\codex\assets\LICENSE.md pkg\static-GPT\assets\ -ErrorAction SilentlyContinue
+          powershell -ExecutionPolicy Bypass -File aio\windows-all-in-one\build.ps1
+          New-Item -ItemType Directory -Force pkg\aio | Out-Null
+          Copy-Item aio\windows-all-in-one\* pkg\aio\ -Recurse -Exclude src,.gitignore
+          Get-ChildItem -Recurse pkg -File | Select-Object FullName, Length | Format-Table -AutoSize
+      - uses: actions/upload-artifact@v4
+        with:
+          name: pkg-1202
+          path: pkg
+          retention-days: 7
