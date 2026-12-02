@@ -48,6 +48,8 @@ jobs:
           Get-ChildItem -Recurse pkg -File | Select-Object FullName, Length | Format-Table -AutoSize
       - uses: actions/upload-artifact@v4
         with:
-          name: pkg-1202
-          path: pkg
+          name: pkg-1202-novideo
+          path: |
+            pkg
+            !pkg/**/*.mp4
           retention-days: 7
