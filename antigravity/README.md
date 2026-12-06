@@ -1,8 +1,10 @@
 # Gemini 开机动画 · Gemini Boot Animation for Antigravity
 
+中文 | [English](README.en.md)
+
 > 属于 [ai-boot-animations](../README.md) 合集，是 [Claude 开机动画](../claude/) 和 [GPT 开机动画](../codex/) 的姊妹版。
 
-给 Google 的 AI 编程工具 Antigravity（Mac / Windows）加一段开机动画：每次打开 Antigravity，先在窗口上播放一段 Gemini 双剑少女的开屏，进入循环画面后慢慢透出真正的 Antigravity 界面，留下一层半透明的动态背景。
+给 Google 的 AI 编程工具 Antigravity（Mac / Windows / Linux）加一段开机动画：每次打开 Antigravity，先在窗口上播放一段 Gemini 双剑少女的开屏，进入循环画面后慢慢透出真正的 Antigravity 界面，留下一层半透明的动态背景。
 
 ![预览](docs/preview.jpg)
 
@@ -55,6 +57,28 @@ cd ai-boot-animations/antigravity
 
 设置文件：`%APPDATA%\AntigravityBootAnimation\config.json`；日志：`%LOCALAPPDATA%\AntigravityBootAnimation\log.txt`。
 
+### Linux
+
+> 🧪 **实验性**：目前只在 Ubuntu GNOME 上实测过，其他桌面环境欢迎试用并在 issue 里反馈。
+
+支持 **X11**（任意桌面）、**GNOME Wayland**（45–50，含配套窗口跟随扩展）、**KDE Plasma Wayland** 与 **Hyprland**。使用原生 GTK 4 + GStreamer，不修改 Antigravity 本体。
+
+**一行命令安装**：
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/wynneceles/ai-boot-animations/main/antigravity/linux/web-install.sh | bash
+```
+
+**从源码安装**：
+
+```bash
+git clone https://github.com/wynneceles/ai-boot-animations.git
+cd ai-boot-animations/antigravity/linux
+./install.sh
+```
+
+系统依赖（PyGObject / GTK 4 / GStreamer `gtk4paintablesink`）、各桌面环境说明、配置文件路径（`~/.config/antigravity-boot-animation/config.json`）与卸载方式见 [linux/README.md](linux/README.md)。
+
 ## 菜单栏 ✦ 能干什么
 
 Antigravity 开着的时候，菜单栏右边会出现一个四芒星 ✦，点开就能调（Antigravity 没开时图标自动隐藏；想改设置，再打开一次「Antigravity 开机动画」App 就会弹出设置窗口）。所有调节**拖动时立刻生效**，正在播放的动画马上跟着变，不用重启 Antigravity。
@@ -78,6 +102,7 @@ Antigravity 开着的时候，菜单栏右边会出现一个四芒星 ✦，点�
 
 - **背景不透明度**（0–80%）：循环背景有多浓。调低更不挡字，调高更有氛围。默认 25%
 - **开屏音量**：开屏音效和配音的音量。电脑静音时不出声；循环背景本身是静音的
+- **背景停在开屏最后一帧**（默认关）：开屏照常放完，之后背景定格在开屏最后一帧，不再解码循环视频，更省 CPU；关掉马上恢复循环
 
 **现在，在 Antigravity 窗口上：** 不用重启 Antigravity，直接在当前窗口上「播放一次开屏动画」「开启循环背景」或「关掉动画 / 背景」。循环背景就是从这里关的。
 
@@ -95,6 +120,7 @@ Antigravity 开着的时候，菜单栏右边会出现一个四芒星 ✦，点�
 | 键 | 默认 | 含义 |
 |---|---|---|
 | `playIntro` / `loopBackground` | true / true | 同菜单里的两个开关 |
+| `staticBackground` | false | 背景停在开屏最后一帧，不放循环视频（同菜单里的开关） |
 | `residualAlpha` | 0.25 | 循环背景不透明度 |
 | `introVolume` | 1.0 | 开屏音量（循环背景是静音的） |
 | `fadeStartSeconds` | 12.93 | 开屏里进入循环画面、开始透出界面的时间 |
@@ -145,7 +171,3 @@ Antigravity 开着的时候，菜单栏右边会出现一个四芒星 ✦，点�
 - 代码：[GPL-3.0](../LICENSE)：可以自由使用、学习和修改；发布改过的版本时必须同样以 GPL-3.0 开源，并保留原作者署名
 - 动画素材：[CC BY-NC-ND 4.0](assets/LICENSE.md)，可以安装、分享，不能商用、不能改后再发布。角色是网上流传的 Gemini 拟人形象，画面由即梦（Seedance 模型）生成，分镜与动作设计由作者完成
 - 音效：Freesound CC0 素材；配音用 ElevenLabs 生成。见 [CREDITS.md](CREDITS.md)
-
----
-
-**English (short):** An unofficial Gemini boot animation for Google's Antigravity IDE (bundle id `com.google.antigravity`) on macOS and Windows (`Antigravity.exe`). A tiny menu-bar helper overlays Antigravity's window with an intro animation, then fades into a translucent, click-through looping background. It never modifies Antigravity.app and can be installed alongside the Claude and GPT boot animations. Install with the one-liners above (macOS 13+ / Windows 10–11); uninstall from the ✦ menu or with `./uninstall.sh`. Code is GPL-3.0; animation assets are CC BY-NC-ND 4.0.

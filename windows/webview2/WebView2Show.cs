@@ -1,3 +1,9 @@
+// WebView2 实验播放器（Antigravity / Codex 可选后端，用 -WebView2 编译、--overlay-mode webview2 启动）
+//
+// Copyright (C) 2026 shadowdrop122
+// 本程序以 GNU GPL v3 发布，见仓库根目录 LICENSE。
+// This program is free software under the GNU General Public License v3.
+
 using System;
 using System.Collections.Generic;
 using System.Diagnostics;
@@ -22,6 +28,7 @@ namespace AntigravityBootAnimation
         bool InIntro { get; }
         bool CanPause { get; }
         bool Paused { get; }
+        bool StartPaused { get; set; }
         void Apply(Config value);
         void SkipIntro();
         void SetPaused(bool value);
@@ -133,6 +140,13 @@ namespace AntigravityBootAnimation
         bool queuedMove;
         int failures;
         int generation;
+        bool everGotFrame;
+        readonly bool startedWithIntro;
+
+        /// 切换显卡重启前是手动暂停：出了第一帧后恢复成手动暂停
+        public bool StartPaused { get; set; }
+        /// WebView2 起不来（缺 scene.dll、运行时坏了等）时，交回原来的 WPF 播放器接着放；参数是这次是否带开屏
+        public Action<bool> FallBack;
 
         public bool Playing
         {
@@ -164,6 +178,7 @@ namespace AntigravityBootAnimation
             Target = target;
             config = settings;
             intro = withIntro;
+            startedWithIntro = withIntro;
             done = onDone;
             window = new VideoWindow { FormBorderStyle = FormBorderStyle.None, ShowInTaskbar = false,
                                        StartPosition = FormStartPosition.Manual,
@@ -292,7 +307,9 @@ namespace AntigravityBootAnimation
             catch (Exception ex)
             {
                 if (!closed && attempt == generation)
-                    Recover(ex.Message);
+                    Recover(ex.GetType().Name + " " + ex.Message,
+                            ex is DllNotFoundException || ex is BadImageFormatException || ex is EntryPointNotFoundException ||
+                            ex is FileNotFoundException || ex is WebView2RuntimeNotFoundException);
             }
         }
         void Send(object message)
@@ -312,7 +329,18 @@ namespace AntigravityBootAnimation
         {
             if (closed || sender != web)
                 return;
-            var msg = e.TryGetWebMessageAsString();
+            // 只收自己那个本地页面发来的字符串消息
+            if (e.Source != new Uri(Path.Combine(folder, "playback.html")).AbsoluteUri)
+                return;
+            string msg;
+            try
+            {
+                msg = e.TryGetWebMessageAsString();
+            }
+            catch (ArgumentException)
+            {
+                return;
+            }
             switch (msg)
             {
             case "ready":
@@ -332,20 +360,33 @@ namespace AntigravityBootAnimation
             case "loop":
                 RemoveCover();
                 gotFrame = true;
+                everGotFrame = true;
                 Log.W(msg == "intro" ? "WebView2 开屏首帧" : "WebView2 循环首帧（单视频循环）");
+                if (StartPaused && msg == "loop") { StartPaused = false; SetPaused(true); }
                 break;
             case "finished":
                 dispatcher.BeginInvoke(new Action(Teardown));
                 break;
             default:
+                if (msg == null)
+                    break;
                 if (msg.StartsWith("error "))
-                    Recover(msg);
+                    Recover(Clip(msg));
+                else if (msg.StartsWith("intro-error "))
+                    Log.W("WebView2 " + Clip(msg));
                 else
-                    Log.W(msg);
+                    Log.W("WebView2 收到未知消息，已忽略（" + msg.Length + " 字）");
                 break;
             }
         }
+        static string Clip(string s) { return s.Length > 200 ? s.Substring(0, 200) + "…" : s; }
+
         void Recover(string reason)
+        {
+            Recover(reason, false);
+        }
+        /// fatal：缺 scene.dll / WebView2 组件这类重试也没用的错
+        void Recover(string reason, bool fatal)
         {
             if (closed || recovering)
                 return;
@@ -354,6 +395,15 @@ namespace AntigravityBootAnimation
             dispatcher.BeginInvoke(new Action(delegate {
                 if (closed)
                     return;
+                if (!ending && FallBack != null && !everGotFrame && (fatal || failures + 1 > 2))
+                {
+                    Log.W("WebView2 起不来（" + reason + "），改用原来的 WPF 播放器");
+                    var fb = FallBack;
+                    FallBack = null;
+                    Teardown();
+                    fb(startedWithIntro);
+                    return;
+                }
                 if (ending || ++failures > 2 || !config.LoopBackground)
                 {
                     Teardown();

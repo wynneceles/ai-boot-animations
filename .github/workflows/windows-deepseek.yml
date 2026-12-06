@@ -21,6 +21,9 @@ jobs:
           choco install ffmpeg -y --no-progress | Out-Null
           $env:Path += ";C:\ProgramData\chocolatey\bin"
           ffmpeg -v error -y -i deepseek\assets\intro.mp4 -c:v libx264 -preset veryfast -crf 23 -pix_fmt yuv420p -c:a copy deepseek\windows\assets\intro.mp4
+          $vd = [double]::Parse((ffprobe -v error -select_streams v:0 -show_entries stream=duration -of csv=p=0 deepseek\windows\assets\intro.mp4), [Globalization.CultureInfo]::InvariantCulture)
+          ffmpeg -v error -y -ss ([Math]::Max(0, $vd - 1)).ToString([Globalization.CultureInfo]::InvariantCulture) -i deepseek\windows\assets\intro.mp4 -map 0:v:0 -update 1 deepseek\windows\assets\intro-last.png
+          if ($LASTEXITCODE -ne 0 -or -not (Test-Path deepseek\windows\assets\intro-last.png) -or (Get-Item deepseek\windows\assets\intro-last.png).Length -eq 0) { throw "intro-last.png missing" }
           ffmpeg -v error -y -i deepseek\assets\loop.mp4 -c:v libx264 -preset veryfast -crf 23 -pix_fmt yuv420p -an deepseek\windows\assets\loop.mp4
           ffmpeg -v error -y -stream_loop 1 -i deepseek\assets\loop.mp4 -c:v libx264 -preset veryfast -crf 23 -pix_fmt yuv420p -an deepseek\windows\assets\loop-x2.mp4
           Get-ChildItem deepseek\windows\assets

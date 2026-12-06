@@ -1,0 +1,209 @@
+# Windows 合并版（Claude / GPT / Gemini / DeepSeek 四合一）自动编译 + 安装测试
+# 编译能不能过；装的时候遇到原版小程序，-KeepOld 要保留、-RemoveOld 要卸掉；程序启动后 15 秒内不崩（日志只打印出来看）
+# 注意：run 里的字符串只用英文——服务器上的 Windows PowerShell 读临时脚本不认 UTF-8，中文会变乱码导致语法错误
+name: windows-all-in-one-test
+on:
+  push:
+    branches: [feat/windows-all-in-one, sync/windows-aio]
+    paths: ['windows-all-in-one/**', '.github/workflows/windows-all-in-one.yml']
+  pull_request:
+    branches: [main]
+    paths: ['windows-all-in-one/**', '.github/workflows/windows-all-in-one.yml']
+  workflow_dispatch:
+    inputs:
+      real_release:
+        description: 'One-line install test downloads the real Release asset pinned in web-install.ps1'
+        type: boolean
+        default: false
+permissions:
+  contents: read
+jobs:
+  test:
+    runs-on: windows-latest
+    timeout-minutes: 20
+    defaults:
+      run:
+        shell: powershell
+    steps:
+      - uses: actions/checkout@v4
+      - name: 视频转 H.264（放进合并版 assets，免得安装时去下载）
+        run: |
+          choco install ffmpeg -y --no-progress | Out-Null
+          $env:Path += ";C:\ProgramData\chocolatey\bin"
+          $map = [ordered]@{ claude = 'claude'; gpt = 'codex'; antigravity = 'antigravity'; deepseek = 'deepseek' }
+          foreach ($k in $map.Keys) {
+            $s = $map[$k]; $d = "windows-all-in-one\assets\$k"
+            New-Item -ItemType Directory -Force $d | Out-Null
+            ffmpeg -v error -y -i "$s\assets\intro.mp4" -c:v libx264 -preset veryfast -crf 23 -pix_fmt yuv420p -c:a copy "$d\intro.mp4"
+            # static background still: last frame of intro (same as release.sh of the single versions)
+            $vd = [double]::Parse((ffprobe -v error -select_streams v:0 -show_entries stream=duration -of csv=p=0 "$d\intro.mp4"), [Globalization.CultureInfo]::InvariantCulture)
+            ffmpeg -v error -y -ss ([Math]::Max(0, $vd - 1)).ToString([Globalization.CultureInfo]::InvariantCulture) -i "$d\intro.mp4" -map 0:v:0 -update 1 "$d\intro-last.png"
+            if ($LASTEXITCODE -ne 0 -or -not (Test-Path "$d\intro-last.png") -or (Get-Item "$d\intro-last.png").Length -eq 0) { throw "intro-last.png missing: $k" }
+            ffmpeg -v error -y -i "$s\assets\loop.mp4" -c:v libx264 -preset veryfast -crf 23 -pix_fmt yuv420p -an "$d\loop.mp4"
+            ffmpeg -v error -y -stream_loop 1 -i "$s\assets\loop.mp4" -c:v libx264 -preset veryfast -crf 23 -pix_fmt yuv420p -an "$d\loop-x2.mp4"
+          }
+          Get-ChildItem windows-all-in-one\assets -Recurse -Filter *.mp4 | Format-Table FullName, Length
+      - name: 媒体组件（服务器版 Windows 默认没装）
+        continue-on-error: true
+        run: Install-WindowsFeature Server-Media-Foundation | Format-List
+      - name: 编译
+        run: powershell -ExecutionPolicy Bypass -File windows-all-in-one\build.ps1 -Out "$pwd\build"
+      - name: 安装测试（原版小程序：先保留，再卸掉）
+        run: |
+          $run = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run'
+          if (-not (Test-Path $run)) { New-Item -Path $run -Force | Out-Null }
+          # fake an installed original GPT: Run key points to a folder whose uninstall.ps1 only removes its own Run key and leaves a marker
+          $oldDir = "$env:TEMP\OldGPT"
+          New-Item -ItemType Directory -Force $oldDir | Out-Null
+          Set-Content "$oldDir\GPTBootAnimation.exe" 'old'
+          Set-Content "$oldDir\uninstall.ps1" "param([switch]`$Quiet); Remove-ItemProperty -Path '$run' -Name GPTBootAnimation; Set-Content '$oldDir\uninstalled.txt' ok"
+          Set-ItemProperty $run -Name GPTBootAnimation -Value "`"$oldDir\GPTBootAnimation.exe`""
+
+          powershell -ExecutionPolicy Bypass -File windows-all-in-one\install.ps1 -KeepOld
+          Start-Sleep 3
+          Get-Process AIBootAnimations -ErrorAction SilentlyContinue | Stop-Process -Force
+          if (-not (Get-ItemProperty $run -Name GPTBootAnimation -ErrorAction SilentlyContinue)) { throw "KeepOld: original was removed" }
+          if (Test-Path "$oldDir\uninstalled.txt") { throw "KeepOld: original uninstall.ps1 ran" }
+
+          powershell -ExecutionPolicy Bypass -File windows-all-in-one\install.ps1 -RemoveOld
+          Start-Sleep 3
+          Get-Process AIBootAnimations -ErrorAction SilentlyContinue | Stop-Process -Force
+          if (-not (Test-Path "$oldDir\uninstalled.txt")) { throw "RemoveOld: original not uninstalled" }
+          if (Get-ItemProperty $run -Name GPTBootAnimation -ErrorAction SilentlyContinue) { throw "RemoveOld: original Run key still there" }
+          if (-not (Get-ItemProperty $run -Name AIBootAnimations -ErrorAction SilentlyContinue)) { throw "install: AIBootAnimations Run key missing" }
+      - name: 启动不崩
+        run: |
+          $exe = "$pwd\windows-all-in-one\AIBootAnimations.exe"
+          $p = Start-Process $exe -PassThru
+          Start-Sleep 15
+          if ($p.HasExited) { throw "app exited within 15s, code $($p.ExitCode)" }
+          Stop-Process $p -Force
+          $log = "$env:LOCALAPPDATA\AIBootAnimations\log.txt"
+          if (Test-Path $log) { Get-Content $log -Tail 40 }
+      - name: 只开循环背景（浮层是分层窗口、点击穿透到下面的窗口）
+        run: |
+          Get-Process AIBootAnimations -ErrorAction SilentlyContinue | Stop-Process -Force
+          $log = "$env:LOCALAPPDATA\AIBootAnimations\log.txt"
+          $before = @(Get-Content $log -Encoding UTF8 -ErrorAction SilentlyContinue).Count
+          $exe = "$pwd\windows-all-in-one\AIBootAnimations.exe"
+          $np = Start-Process notepad -WindowStyle Maximized -PassThru
+          Start-Sleep 3
+          $app = Start-Process $exe -PassThru -ArgumentList "--target-title Notepad --profile gpt --play loop --exit-after 14 --shot-at 2,6,12 --shot-dir `"$pwd\out\loop`""
+          $app | Wait-Process -Timeout 60 -ErrorAction SilentlyContinue; $app | Stop-Process -Force -ErrorAction SilentlyContinue
+          Stop-Process $np -Force
+          $new = @(@(Get-Content $log -Encoding UTF8 -ErrorAction SilentlyContinue) | Select-Object -Skip $before)
+          $new | ForEach-Object { Write-Host $_ }
+          if (-not ($new | Where-Object { $_.Contains('layered=1') })) { throw "overlay is not a layered window" }
+          $hits = @($new | Where-Object { $_.Contains(' hit=') })
+          if ($hits.Count -eq 0) { throw "no snapshot hit-test lines" }
+          if ($hits | Where-Object { -not $_.Contains('hit=target') }) { throw "click does not pass through to the target window" }
+      - name: 静态背景（直接开背景、开屏放完、跳过开屏三种都要停在最后一帧并关掉播放器）
+        run: |
+          Get-Process AIBootAnimations -ErrorAction SilentlyContinue | Stop-Process -Force
+          $cfg = "$env:APPDATA\AIBootAnimations\settings.json"
+          $hadCfg = Test-Path $cfg
+          $saved = $null
+          if ($hadCfg) { $saved = [IO.File]::ReadAllBytes($cfg) }   # direct assignment keeps an empty array
+          $log = "$env:LOCALAPPDATA\AIBootAnimations\log.txt"
+          $exe = "$pwd\windows-all-in-one\AIBootAnimations.exe"
+          # log text built from code points (this runner reads run scripts as non-UTF-8)
+          function Text([int[]]$cp) { -join ($cp | ForEach-Object { [char]$_ }) }
+          $stopped = Text @(0x64AD,0x653E,0x5668,0x5DF2,0x5168,0x90E8,0x5173,0x6389)
+          $missing = Text @(0x9759,0x6001,0x80CC,0x666F,0x7528,0x4E0D,0x4E86)
+          # entry log of each path: loop start (static) / intro ended -> still / skip clicked
+          $cases = @(
+            @{ name = 'loop';  args = '--play loop --exit-after 8 --shot-at 3,7'; entry = (Text @(0x76F4,0x63A5,0x5F00,0x542F,0x5FAA,0x73AF,0x80CC,0x666F,0xFF08,0x9759,0x6001,0x80CC,0x666F,0xFF09)); shots = 2 },
+            @{ name = 'intro'; args = '--play intro --exit-after 50 --shot-at 44,49'; entry = (Text @(0x5F00,0x5C4F,0x653E,0x5B8C,0xFF0C,0x505C,0x5728,0x6700,0x540E,0x4E00,0x5E27)); shots = 2 },
+            @{ name = 'skip';  args = '--play intro --test-skip 3 --exit-after 9 --shot-at 5,8'; entry = (Text @(0x70B9,0x4E86,0x8DF3,0x8FC7,0x5F00,0x5C4F)); shots = 2 }
+          )
+          try {
+            New-Item -ItemType Directory -Force (Split-Path $cfg) | Out-Null
+            Set-Content $cfg '{ "staticBackground" : true, "loopBackground" : true, "playIntro" : true }' -Encoding ASCII
+            foreach ($c in $cases) {
+              $before = @(Get-Content $log -Encoding UTF8 -ErrorAction SilentlyContinue).Count
+              $np = Start-Process notepad -WindowStyle Maximized -PassThru
+              Start-Sleep 3
+              $app = Start-Process $exe -PassThru -ArgumentList "--target-title Notepad --profile gpt $($c.args) --shot-dir `"$pwd\out\static-$($c.name)`""
+              $null = $app.Handle   # keep the handle so ExitCode is readable after exit
+              $exited = $app.WaitForExit(90000)
+              if (-not $exited) { $app | Stop-Process -Force -ErrorAction SilentlyContinue }
+              Stop-Process $np -Force
+              $new = @(@(Get-Content $log -Encoding UTF8 -ErrorAction SilentlyContinue) | Select-Object -Skip $before)
+              $new | ForEach-Object { Write-Host $_ }
+              if (-not $exited) { throw "static ($($c.name)): test run did not exit by itself" }
+              if ($app.ExitCode -ne 0) { throw "static ($($c.name)): exit code $($app.ExitCode)" }
+              if ($new | Where-Object { $_.Contains($missing) }) { throw "static ($($c.name)): intro-last.png not used" }
+              if (-not ($new | Where-Object { $_.Contains($c.entry) })) { throw "static ($($c.name)): entry log missing" }
+              if (-not ($new | Where-Object { $_.Contains($stopped) })) { throw "static ($($c.name)): players were not closed" }
+              $n = @(Get-ChildItem "$pwd\out\static-$($c.name)" -Filter *.png -ErrorAction SilentlyContinue).Count
+              if ($n -lt $c.shots) { throw "static ($($c.name)): expected $($c.shots) screenshots, got $n" }
+            }
+          } finally {
+            if ($hadCfg) { [IO.File]::WriteAllBytes($cfg, $saved) } else { Remove-Item $cfg -ErrorAction SilentlyContinue }
+          }
+      - name: 一行安装（用本地打的包代替 Release，装两遍：新装、开着时更新）
+        run: |
+          Get-Process AIBootAnimations -ErrorAction SilentlyContinue | Stop-Process -Force
+          # same layout as release.sh: AIBootAnimations-Windows\ with sources, scripts and all media
+          $stage = "$env:TEMP\aio-stage\AIBootAnimations-Windows"
+          New-Item -ItemType Directory -Force $stage | Out-Null
+          Copy-Item windows-all-in-one\src, windows-all-in-one\assets $stage -Recurse -Force
+          Copy-Item windows-all-in-one\build.ps1, windows-all-in-one\install.ps1, windows-all-in-one\uninstall.ps1, windows-all-in-one\README.md, LICENSE $stage
+          $zip = "$env:TEMP\AIBootAnimations-Windows.zip"
+          Compress-Archive -Path $stage -DestinationPath $zip -Force
+          if ('${{ inputs.real_release }}' -eq 'true') { Write-Host 'using the real Release asset' } else { $env:GBA_ZIP_URL = ([Uri]$zip).AbsoluteUri }
+          $env:GBA_DIR = "$env:RUNNER_TEMP\webinst"   # TEMP is an 8.3 short path (RUNNER~1), the Run key gets the long one
+          $app = "$env:GBA_DIR\AIBootAnimations"
+          $run = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run'
+          foreach ($round in 1, 2) {
+            powershell -NoProfile -ExecutionPolicy Bypass -Command "Get-Content -Raw windows-all-in-one\web-install.ps1 | Invoke-Expression"
+            if ($LASTEXITCODE) { throw "web-install round $round failed: $LASTEXITCODE" }
+            Start-Sleep 5
+            if (-not (Test-Path "$app\AIBootAnimations.exe")) { throw "round ${round}: exe missing in $app" }
+            foreach ($k in 'claude', 'gpt', 'antigravity', 'deepseek') {
+              foreach ($f in 'intro.mp4', 'loop.mp4', 'loop-x2.mp4', 'intro-last.png') { if (-not (Test-Path "$app\assets\$k\$f")) { throw "round ${round}: missing assets\$k\$f" } }
+            }
+            $v = (Get-ItemProperty $run -Name AIBootAnimations).AIBootAnimations
+            if (-not $v.Contains($app)) { throw "round ${round}: Run key points to $v" }
+            if (-not (Get-Process AIBootAnimations -ErrorAction SilentlyContinue)) { throw "round ${round}: app not running after install" }
+            if (Get-ChildItem $env:GBA_DIR -Filter '.gba-*' -Force) { throw "round ${round}: temp folder left behind" }
+            Write-Host "round $round ok"
+          }
+          Get-Process AIBootAnimations -ErrorAction SilentlyContinue | Stop-Process -Force
+          # the installed copy must use loop-x2.mp4 (overlap) and intro-last.png (static): file times survived zip + copy
+          $log = "$env:LOCALAPPDATA\AIBootAnimations\log.txt"
+          $cfg = "$env:APPDATA\AIBootAnimations\settings.json"
+          $saved = $null; if (Test-Path $cfg) { $saved = [IO.File]::ReadAllBytes($cfg) }
+          function Text([int[]]$cp) { -join ($cp | ForEach-Object { [char]$_ }) }
+          $missing = Text @(0x9759,0x6001,0x80CC,0x666F,0x7528,0x4E0D,0x4E86)
+          $staticEntry = Text @(0x76F4,0x63A5,0x5F00,0x542F,0x5FAA,0x73AF,0x80CC,0x666F,0xFF08,0x9759,0x6001,0x80CC,0x666F,0xFF09)
+          try {
+            foreach ($static in $false, $true) {
+              Set-Content $cfg ('{ "staticBackground" : ' + "$static".ToLower() + ', "loopBackground" : true, "playIntro" : true }') -Encoding ASCII
+              $before = @(Get-Content $log -Encoding UTF8 -ErrorAction SilentlyContinue).Count
+              $np = Start-Process notepad -WindowStyle Maximized -PassThru
+              Start-Sleep 3
+              $p = Start-Process "$app\AIBootAnimations.exe" -PassThru -ArgumentList '--target-title Notepad --profile gpt --play loop --exit-after 8'
+              if (-not $p.WaitForExit(60000)) { $p | Stop-Process -Force }
+              Stop-Process $np -Force
+              $new = @(@(Get-Content $log -Encoding UTF8 -ErrorAction SilentlyContinue) | Select-Object -Skip $before)
+              $new | ForEach-Object { Write-Host $_ }
+              if ($static) {
+                if ($new | Where-Object { $_.Contains($missing) }) { throw "installed copy: intro-last.png not used" }
+                if (-not ($new | Where-Object { $_.Contains($staticEntry) })) { throw "installed copy: static entry log missing" }
+              } elseif (-not ($new | Where-Object { $_.Contains('loop-x2.mp4') })) { throw "installed copy: loop-x2.mp4 not used" }
+            }
+          } finally {
+            if ($null -ne $saved) { [IO.File]::WriteAllBytes($cfg, $saved) } else { Remove-Item $cfg -ErrorAction SilentlyContinue }
+          }
+      - name: 上传截图和日志
+        if: always()
+        run: |
+          New-Item -ItemType Directory -Force out | Out-Null
+          Copy-Item "$env:LOCALAPPDATA\AIBootAnimations\log.txt" out\ -ErrorAction SilentlyContinue
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: windows-all-in-one-out
+          path: out
+          if-no-files-found: ignore

@@ -1,5 +1,7 @@
 # GPT 开机动画 · GPT Boot Animation
 
+中文 | [English](README.en.md)
+
 > 属于 [ai-boot-animations](../README.md) 合集，是 [Claude 开机动画](../claude/) 的姊妹版。
 
 给 ChatGPT 桌面端（Mac，Codex 也是同一个应用）加一段开机动画：每次打开 ChatGPT，先在窗口上播放一段淡紫龙娘的塔罗牌开屏，进入循环画面后慢慢透出真正的 ChatGPT 界面，留下一层半透明的动态背景。
@@ -76,6 +78,7 @@ ChatGPT 开着的时候，菜单栏右边会出现一个月亮 🌙，点开就�
 
 - **背景不透明度**（0–80%）：循环背景有多浓。调低更不挡字，调高更有氛围。默认 25%
 - **开屏音量**：开屏音效和配音的音量。电脑静音时不出声；循环背景本身是静音的
+- **背景停在开屏最后一帧**（默认关）：开屏照常放完，之后背景定格在开屏最后一帧，不再解码循环视频，更省 CPU；关掉马上恢复循环
 
 **现在，在 ChatGPT 窗口上：** 不用重启 ChatGPT，直接在当前窗口上「播放一次开屏动画」「开启循环背景」或「关掉动画 / 背景」。循环背景就是从这里关的。
 
@@ -93,6 +96,7 @@ ChatGPT 开着的时候，菜单栏右边会出现一个月亮 🌙，点开就�
 | 键 | 默认 | 含义 |
 |---|---|---|
 | `playIntro` / `loopBackground` | true / true | 同菜单里的两个开关 |
+| `staticBackground` | false | 背景停在开屏最后一帧，不放循环视频（同菜单里的开关） |
 | `residualAlpha` | 0.25 | 循环背景不透明度 |
 | `introVolume` | 1.0 | 开屏音量（循环背景是静音的） |
 | `fadeStartSeconds` | 11.4 | 开屏里进入循环画面、开始透出界面的时间 |
@@ -142,7 +146,3 @@ ChatGPT 开着的时候，菜单栏右边会出现一个月亮 🌙，点开就�
 - 代码：[GPL-3.0](../LICENSE)：可以自由使用、学习和修改；发布改过的版本时必须同样以 GPL-3.0 开源，并保留原作者署名
 - 动画素材：[CC BY-NC-ND 4.0](assets/LICENSE.md)，可以安装、分享，不能商用、不能改后再发布。角色是网上流传的 GPT 拟人形象，画面由即梦（Seedance 模型）生成，分镜与动作设计由作者完成
 - 音效：Freesound CC0 素材；配音用 ElevenLabs 生成。见 [CREDITS.md](CREDITS.md)
-
----
-
-**English (short):** An unofficial boot animation for the ChatGPT desktop app (bundle id `com.openai.codex`, which is also Codex) on macOS. A tiny menu-bar helper overlays ChatGPT's window with an intro animation, then fades into a translucent, click-through looping background. It never modifies ChatGPT.app and can be installed alongside the Claude boot animation. Install with the one-liner above or `./install.sh` (macOS 13+); uninstall from the 🌙 menu or with `./uninstall.sh`. Code is GPL-3.0; animation assets are CC BY-NC-ND 4.0.

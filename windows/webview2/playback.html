@@ -1,7 +1,14 @@
 <!doctype html>
+<!--
+  WebView2 实验播放器的播放页
+  Copyright (C) 2026 shadowdrop122
+  本程序以 GNU GPL v3 发布，见仓库根目录 LICENSE。
+  This program is free software under the GNU General Public License v3.
+-->
 <html lang="zh-CN">
 <head>
 <meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; media-src file:; font-src file:; style-src 'unsafe-inline'; script-src 'unsafe-inline'">
 <style>
     * { box-sizing: border-box; }
     html, body, #film, video { margin: 0; width: 100%; height: 100%; overflow: hidden; }
@@ -172,8 +179,10 @@ setInterval(() => {
         send('error loop playback stalled');
     }
 }, 1200);
+const COMMANDS = ['start', 'config', 'skip', 'finish', 'pause', 'suspend'];
 chrome.webview.addEventListener('message', ev => {
     const m = ev.data;
+    if (!m || typeof m !== 'object' || !COMMANDS.includes(m.command)) return;
     switch (m.command) {
         case 'start':
             loopUrl = m.loop;

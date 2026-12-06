@@ -1,3 +1,8 @@
+// WebView2 实验播放器的 DirectComposition 小组件（scene.dll）
+// Copyright (C) 2026 shadowdrop122
+// 本程序以 GNU GPL v3 发布，见仓库根目录 LICENSE。
+// This program is free software under the GNU General Public License v3.
+
 #include <windows.h>
 #include <dcomp.h>
 #include <wrl/client.h>

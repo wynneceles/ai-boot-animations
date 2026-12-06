@@ -1,5 +1,7 @@
 # Claude 开机动画 · Claude Boot Animation
 
+中文 | [English](README.en.md)
+
 > 属于 [ai-boot-animations](../README.md) 合集。
 
 给 Claude 桌面端（Mac / Windows）加一段开机动画：每次打开 Claude，先在窗口上播放一段持剑少女的开屏，进入循环画面后慢慢透出真正的 Claude 界面，留下一层半透明的动态背景。
@@ -79,6 +81,7 @@ Claude 开着的时候，菜单栏右边（电池左边）会出现一个小星�
 
 - **背景不透明度**（0–80%）：循环背景有多浓。调低更不挡字，调高更有氛围。默认 25%
 - **开屏音量**：开屏音效（拔剑、闪光、烟花）的音量。电脑静音时不出声；循环背景本身是静音的
+- **背景停在开屏最后一帧**（默认关）：开屏照常放完，之后背景定格在开屏最后一帧，不再解码循环视频，更省 CPU；关掉马上恢复循环
 
 **现在，在 Claude 窗口上：** 不用重启 Claude，直接在当前窗口上「播放一次开屏动画」「开启循环背景」或「关掉动画 / 背景」。循环背景就是从这里关的。
 
@@ -96,6 +99,7 @@ Claude 开着的时候，菜单栏右边（电池左边）会出现一个小星�
 | 键 | 默认 | 含义 |
 |---|---|---|
 | `playIntro` / `loopBackground` | true / true | 同菜单里的两个开关 |
+| `staticBackground` | false | 背景停在开屏最后一帧，不放循环视频（同菜单里的开关） |
 | `residualAlpha` | 0.25 | 循环背景不透明度 |
 | `introVolume` | 1.0 | 开屏音量（循环背景是静音的） |
 | `fadeStartSeconds` | 10.767 | 开屏里进入循环画面、开始透出界面的时间 |
@@ -147,7 +151,3 @@ Windows：托盘 ✨ 右键 →「卸载 Claude 开机动画…」，或运行�
 - 代码：[GPL-3.0](../LICENSE)：可以自由使用、学习和修改；发布改过的版本时必须同样以 GPL-3.0 开源，并保留原作者署名
 - 动画素材：[CC BY-NC-ND 4.0](assets/LICENSE.md)，可以安装、分享，不能商用、不能改后再发布。角色是网上流传的克劳德形象，画面由 Seedance 生成，分镜与动作设计由作者完成
 - 音效：Freesound CC0 素材，见 [CREDITS.md](CREDITS.md)
-
----
-
-**English (short):** An unofficial boot animation for the Claude desktop app on macOS. A tiny menu-bar helper overlays Claude's window with an intro animation, then fades into a translucent, click-through looping background. It never modifies Claude.app. Install with `./install.sh` (requires macOS 13+ and Xcode Command Line Tools); uninstall from the ✨ menu or with `./uninstall.sh`. Code is GPL-3.0; animation assets are CC BY-NC-ND 4.0.

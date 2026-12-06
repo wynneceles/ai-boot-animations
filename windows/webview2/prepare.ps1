@@ -1,3 +1,7 @@
+# WebView2 实验播放器的依赖准备：下载固定版本的 WebView2 SDK 并校验 SHA-256，编译 scene.dll
+# Copyright (C) 2026 shadowdrop122
+# 本程序以 GNU GPL v3 发布，见仓库根目录 LICENSE。
+# This program is free software under the GNU General Public License v3.
 param([Parameter(Mandatory)][string]$Out)
 $ErrorActionPreference = 'Stop'
 $compiler = Get-Command g++.exe -ErrorAction Stop

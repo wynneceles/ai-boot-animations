@@ -2,3 +2,6 @@ build/
 .DS_Store
 claude/windows/build/
 claude/windows/assets/*.mp4
+
+# Windows 四合一打包产物（release.sh）
+windows-all-in-one/build/

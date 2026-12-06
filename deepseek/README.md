@@ -1,5 +1,7 @@
 # DeepSeek 开机动画 · DeepSeek Boot Animation for DeepSeek Harness
 
+中文 | [English](README.en.md)
+
 > 属于 [ai-boot-animations](../README.md) 合集，是 [Claude 开机动画](../claude/)、[GPT 开机动画](../codex/)、[Gemini 开机动画](../antigravity/) 的姊妹版。
 
 给 DeepSeek 的 AI 编程工具 DeepSeek Harness（Mac / Windows）加一段开机动画：每次打开 DeepSeek Harness，先在窗口上播放一段大肥鱼深海弓手的开屏，进入循环画面后慢慢透出真正的 DeepSeek Harness 界面，留下一层半透明的动态背景。
@@ -78,6 +80,7 @@ DeepSeek Harness 开着的时候，菜单栏右边会出现一条小鱼 🐟，�
 
 - **背景不透明度**（0–80%）：循环背景有多浓。调低更不挡字，调高更有氛围。默认 25%
 - **开屏音量**：开屏音效和配音的音量。电脑静音时不出声；循环背景本身是静音的
+- **背景停在开屏最后一帧**（默认关）：开屏照常放完，之后背景定格在开屏最后一帧，不再解码循环视频，更省 CPU；关掉马上恢复循环
 
 **现在，在 DeepSeek Harness 窗口上：** 不用重启 DeepSeek Harness，直接在当前窗口上「播放一次开屏动画」「开启循环背景」「暂停循环背景」或「关掉动画 / 背景」。
 
@@ -95,6 +98,7 @@ DeepSeek Harness 开着的时候，菜单栏右边会出现一条小鱼 🐟，�
 | 键 | 默认 | 含义 |
 |---|---|---|
 | `playIntro` / `loopBackground` | true / true | 同菜单里的两个开关 |
+| `staticBackground` | false | 背景停在开屏最后一帧，不放循环视频（同菜单里的开关） |
 | `residualAlpha` | 0.25 | 循环背景不透明度 |
 | `introVolume` | 1.0 | 开屏音量（循环背景是静音的） |
 | `fadeStartSeconds` | 11.7 | 开屏里进入循环画面、开始透出界面的时间 |
@@ -144,7 +148,3 @@ DeepSeek Harness 开着的时候，菜单栏右边会出现一条小鱼 🐟，�
 - 代码：[GPL-3.0](../LICENSE)：可以自由使用、学习和修改；发布改过的版本时必须同样以 GPL-3.0 开源，并保留原作者署名
 - 动画素材：[CC BY-NC-ND 4.0](assets/LICENSE.md)，可以安装、分享，不能商用、不能改后再发布。分镜与动作设计由作者完成，画面由即梦（Seedance 模型）生成。**服饰与头饰是作者原创设计，保留所有权利，不在 CC 授权范围内**，未经许可不得用于其他作品、周边或 AI 生图参考；角色的脸型和鲸鳍耳参考了网上流传的 DeepSeek 拟人形象
 - 声音：环境声来自即梦生成视频的原声（已去掉配乐），另叠两条 Freesound CC0 音效；配音见 [CREDITS.md](CREDITS.md)
-
----
-
-**English (short):** An unofficial boot animation for DeepSeek Harness (bundle id `com.deepseek.dsh`) on macOS and Windows (`DeepSeek Harness.exe`), featuring a deep-sea archer whale girl. A tiny menu-bar helper overlays DeepSeek Harness's window with an intro animation, then fades into a translucent, click-through looping background. It never modifies DeepSeek Harness and can be installed alongside the Claude, GPT and Gemini boot animations. Install with the one-liners above (macOS 13+ / Windows 10–11); uninstall from the 🐟 menu or with `./uninstall.sh`. Code is GPL-3.0; animation assets are CC BY-NC-ND 4.0, except the costume and headpiece design, which is © wynneceles, all rights reserved.
