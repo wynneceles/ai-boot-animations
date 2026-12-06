@@ -66,8 +66,8 @@ jobs:
           foreach ($k in @((T @(0x64AD,0x653E,0x7ED3,0x675F,0xFF0C)), (T @(0x6536,0x5DE5,0x540E,0x7A7A,0x95F2)), (T @(0x7A7A,0x95F2,0x5185,0x5B58,0x57FA,0x7EBF)), (T @(0x91CD,0x542F,0x81EA,0x5DF1,0xFF08,0x4EA4,0x63A5)), (T @(0x91CD,0x542F,0x63A5,0x624B,0x6210,0x529F)), (T @(0x6210,0x529F,0xFF0C,0x65E7,0x8FDB,0x7A0B,0x9000,0x51FA)))) { if ((Count $s.log $k) -lt 1) { throw "missing log line: $k" } }
           if ((Count $s.log (T @(0x5931,0x8D25,0xFF1A))) -or (Count $s.log (T @(0x91CD,0x542F,0x63A5,0x624B,0x5931,0x8D25)))) { throw "handoff reported a failure" }
           # 旧进程刚退出时进程表里可能还挂一下：最多等 10 秒变成只剩一个
-          $null = WaitFor 'one resident left' 10 { @(Get-Process GPTBootAnimation -ErrorAction SilentlyContinue).Count -eq 1 }
-          $procs = @(Get-Process GPTBootAnimation -ErrorAction SilentlyContinue)
+          $null = WaitFor 'one resident left' 10 { @(Get-Process GPTBootAnimation -ErrorAction SilentlyContinue | Where-Object { -not $_.HasExited }).Count -eq 1 }
+          $procs = @(Get-Process GPTBootAnimation -ErrorAction SilentlyContinue | Where-Object { -not $_.HasExited })
           if ($procs.Count -ne 1) { throw "expected exactly 1 resident after handoff, got $($procs.Count): $(($procs | ForEach-Object { "$($_.Id) exited=$($_.HasExited)" }) -join ', ')" }
           $p2 = $procs[0]
           if ($p2.Id -eq $s.p.Id) { throw "same pid after restart" }
@@ -89,7 +89,7 @@ jobs:
           if ((Count $s.log (T @(0x6CA1,0x542F,0x52A8,0x5B8C))) -lt 1) { throw "no timeout reason logged" }
           WaitFor 'noack budget stop' 120 { (Count $s.log (T @(0x8FD9,0x6B21,0x5148,0x4E0D,0x91CD,0x542F))) -ge 1 }
           Start-Sleep 3
-          $procs = @(Get-Process GPTBootAnimation -ErrorAction SilentlyContinue)
+          $procs = @(Get-Process GPTBootAnimation -ErrorAction SilentlyContinue | Where-Object { -not $_.HasExited })
           Lines $s.log | Select-Object -Last 20
           if ($procs.Count -ne 1 -or $procs[0].Id -ne $s.p.Id) { throw "after noack rollbacks expected only the old resident, got $($procs.Id -join ',')" }
           Write-Host "noack rollback OK"
@@ -164,7 +164,7 @@ jobs:
           $sum | ForEach-Object { Write-Host $_ }
           if (@($sum | Where-Object { $_ -match 'FAIL' }).Count) { throw "verify.ps1 reported FAIL" }
           foreach ($k in @('handoff \[OK\]', 'cycles \[OK\]', 'stall-new private', 'giveup \[OK\]')) { if (-not ($sum | Where-Object { $_ -match $k })) { throw "missing summary line: $k" } }
-          if (@(Get-Process GPTBootAnimation -ErrorAction SilentlyContinue).Count) { throw "verify left the app running" }
+          if (@(Get-Process GPTBootAnimation -ErrorAction SilentlyContinue | Where-Object { -not $_.HasExited }).Count) { throw "verify left the app running" }
       - name: 真机测试脚本自检（memtest.ps1，每组预热 20 秒 + 采样 60 秒；最后一组中途最小化，必须判 INVALID）
         run: |
           $root = "$pwd\mt"

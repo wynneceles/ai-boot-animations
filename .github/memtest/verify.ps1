@@ -16,7 +16,7 @@ function VT-Lines($log) { @(Get-Content $log -Encoding UTF8 -ErrorAction Silentl
 function VT-Count($log, $tag) { @(VT-Lines $log | Where-Object { $_.Contains($tag) }).Count }
 function VT-Say($msg) { New-Item -ItemType Directory -Force $VT_Out | Out-Null; Add-Content (Join-Path $VT_Out 'summary.txt') $msg -Encoding UTF8; Write-Host $msg }
 function VT-WaitFor($sec, $cond) { $d = (Get-Date).AddSeconds($sec); while (-not (& $cond)) { if ((Get-Date) -gt $d) { return $false }; Start-Sleep -Milliseconds 500 }; return $true }
-function VT-Running { @(Get-Process GPTBootAnimation -ErrorAction SilentlyContinue) }
+function VT-Running { @(Get-Process GPTBootAnimation -ErrorAction SilentlyContinue | Where-Object { -not $_.HasExited }) }   # an exited process can stay listed while someone holds a handle to it
 
 # a plain maximized white window in its own hidden PowerShell process; closing = ending that process
 function VT-OpenTarget($title) {
