@@ -280,13 +280,19 @@ jobs:
             Start-Sleep 3
             $app = Start-Process build-wv2\GPTBootAnimation.exe -PassThru -ArgumentList "--target-title Notepad --play loop --exit-after 24 --heartbeat 4 --overlay-mode webview2 --shot-at 14 --shot-dir `"$pwd\out\wv2-$case`""
             $exited = $app.WaitForExit(70000)
+            $code = if ($exited) { $app.ExitCode } else { -1 }
             if (-not $exited) { $app | Stop-Process -Force -ErrorAction SilentlyContinue }
             Stop-Process $np -Force -ErrorAction SilentlyContinue
             $new = @(@(Get-Content $log -Encoding UTF8 -ErrorAction SilentlyContinue) | Select-Object -Skip $before)
             Write-Host "===== wv2 $case (exited by itself: $exited)"
             $new | ForEach-Object { Write-Host $_ }
-            if ($new | Where-Object { $_.Contains('WebView2 Runtime unavailable') }) { Write-Host "::warning::SKIPPED: no WebView2 Runtime on the runner"; break }
+            if ($new | Where-Object { $_.Contains('WebView2 Runtime not installed') }) { Write-Host "::warning::SKIPPED: no WebView2 Runtime on the runner"; break }
+            if ($new | Where-Object { $_.Contains('WebView2 Runtime check failed') }) { throw "wv2 ${case}: WebView2 runtime check threw" }
             if (-not $exited) { throw "wv2 ${case}: app did not exit on its own" }
+            if ($code -ne 0) { throw "wv2 ${case}: exit code $code" }
+            # 「测试结束」
+            $endTag = [string]::Concat([char[]](0x6D4B,0x8BD5,0x7ED3,0x675F))
+            if (-not ($new | Where-Object { $_.Contains($endTag) })) { throw "wv2 ${case}: test did not end normally" }
             if ($case -eq 'ok') {
               if (-not ($new | Where-Object { $_.Contains('WebView2') -and $_.Contains($wvFrame) })) { throw "wv2 ok: no WebView2 first frame" }
               if ($new | Where-Object { $_.Contains($fell) }) { throw "wv2 ok: fell back to WPF although scene.dll is there" }

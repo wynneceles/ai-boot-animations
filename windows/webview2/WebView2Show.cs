@@ -102,13 +102,19 @@ namespace AntigravityBootAnimation
         {
             try
             {
-                return !String.IsNullOrEmpty(CoreWebView2Environment.GetAvailableBrowserVersionString());
+                if (!String.IsNullOrEmpty(CoreWebView2Environment.GetAvailableBrowserVersionString()))
+                    return true;
+                Log.W("WebView2 Runtime not installed, using WPF");
+            }
+            catch (WebView2RuntimeNotFoundException)
+            {
+                Log.W("WebView2 Runtime not installed, using WPF");
             }
             catch (Exception ex)
             {
-                Log.W("WebView2 Runtime unavailable, using WPF: " + ex.Message);
-                return false;
+                Log.W("WebView2 Runtime check failed, using WPF: " + ex.GetType().Name + " " + ex.Message);
             }
+            return false;
         }
         static void WarmUp()
         {
@@ -188,8 +194,7 @@ namespace AntigravityBootAnimation
             Native.SetLayeredWindowAttributes(hwnd, 0, 255, 2);
             ClickThrough(!intro);
             if (intro)
-                cover = new BlackCover { BackColor = Color.Black, FormBorderStyle = FormBorderStyle.None,
-                                         ShowInTaskbar = false, StartPosition = FormStartPosition.Manual };
+                cover = NewCover();
             window.MouseUp += delegate(object sender, MouseEventArgs e)
             {
                 double scale = GetDpiForWindow(hwnd) / 96.0;
@@ -365,6 +370,8 @@ namespace AntigravityBootAnimation
                 if (StartPaused && msg == "loop") { StartPaused = false; SetPaused(true); }
                 break;
             case "finished":
+                if (recovering)
+                    break;
                 dispatcher.BeginInvoke(new Action(Teardown));
                 break;
             default:
@@ -373,7 +380,12 @@ namespace AntigravityBootAnimation
                 if (msg.StartsWith("error "))
                     Recover(Clip(msg));
                 else if (msg.StartsWith("intro-error "))
+                {
                     Log.W("WebView2 " + Clip(msg));
+                    // 只放开屏、又一帧都没出：页面会直接收尾，这里改成重试 / 退回 WPF
+                    if (!everGotFrame && !config.LoopBackground)
+                        Recover(Clip(msg));
+                }
                 else
                     Log.W("WebView2 收到未知消息，已忽略（" + msg.Length + " 字）");
                 break;
@@ -419,13 +431,17 @@ namespace AntigravityBootAnimation
                         FallBack = null;
                         if (fb != null)
                             Log.W("WebView2 起不来（" + reason + "），改用原来的 WPF 播放器");
-                        bool sp = StartPaused;
+                        bool sp = StartPaused || paused;
                         Teardown();
                         if (fb != null)
                             fb(startedWithIntro, sp);
                         return;
                     }
-                    RemoveCover();
+                    // 重试开屏时黑色遮罩留着（没有就补一个），盖住宿主的加载画面
+                    if (!startedWithIntro)
+                        RemoveCover();
+                    else if (cover == null)
+                        cover = NewCover();
                     SafeRelease();
                     intro = startedWithIntro;
                     ClickThrough(!intro);
@@ -616,6 +632,11 @@ namespace AntigravityBootAnimation
                 destroy_scene(scene);
                 scene = IntPtr.Zero;
             }
+        }
+        static BlackCover NewCover()
+        {
+            return new BlackCover { BackColor = Color.Black, FormBorderStyle = FormBorderStyle.None,
+                                    ShowInTaskbar = false, StartPosition = FormStartPosition.Manual };
         }
         /// 清理出错也不能卡住恢复 / 收尾流程
         void SafeRelease()
