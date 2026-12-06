@@ -259,6 +259,34 @@ jobs:
             Remove-Item out\resize\$mode.mp4 -ErrorAction SilentlyContinue
           }
           if (Test-Path $cfgBak) { Move-Item $cfgBak "$cfgDir\config.json" -Force } else { Remove-Item "$cfgDir\config.json" -ErrorAction SilentlyContinue }
+      - name: WebView2 实验版（PR #19）：编译、对着记事本放循环、缺 scene.dll 时退回 WPF
+        run: |
+          $env:Path = "C:\mingw64\bin;" + $env:Path
+          g++ --version | Select-Object -First 1
+          powershell -ExecutionPolicy Bypass -File codex\windows\build.ps1 -WebView2 -Out "$pwd\build-wv2"
+          if ($LASTEXITCODE -ne 0) { throw "WebView2 build failed" }
+          Copy-Item codex\windows\assets\* build-wv2\assets\ -Force
+          Copy-Item windows\webview2\playback.html build-wv2\ -Force -ErrorAction SilentlyContinue
+          Get-ChildItem build-wv2 | Format-Table Name, Length
+          $log = "$env:LOCALAPPDATA\GPTBootAnimation\log.txt"
+          foreach ($case in @('ok', 'noscene')) {
+            if ($case -eq 'noscene') { Remove-Item build-wv2\scene.dll -Force }
+            $before = @(Get-Content $log -Encoding UTF8 -ErrorAction SilentlyContinue).Count
+            $np = Start-Process notepad -WindowStyle Maximized -PassThru
+            Start-Sleep 3
+            $app = Start-Process build-wv2\GPTBootAnimation.exe -PassThru -ArgumentList "--target-title Notepad --play loop --exit-after 20 --overlay-mode webview2 --shot-at 12 --shot-dir `"$pwd\out\wv2-$case`""
+            $app | Wait-Process -Timeout 60 -ErrorAction SilentlyContinue; $app | Stop-Process -Force -ErrorAction SilentlyContinue
+            Stop-Process $np -Force -ErrorAction SilentlyContinue
+            $new = @(@(Get-Content $log -Encoding UTF8 -ErrorAction SilentlyContinue) | Select-Object -Skip $before)
+            Write-Host "===== wv2 $case"
+            $new | ForEach-Object { Write-Host $_ }
+            # 「循环首帧」「改用原来的 WPF」
+            $wvFrame = [string]::Concat([char[]](0x5FAA,0x73AF,0x9996,0x5E27))
+            $fell = [string]::Concat([char[]](0x6539,0x7528,0x539F,0x6765,0x7684)) + ' WPF'
+            if ($case -eq 'ok' -and -not ($new | Where-Object { $_.Contains('WebView2') -and $_.Contains($wvFrame) })) { Write-Host "::warning::WebView2 loop did not report a first frame on the runner" }
+            if ($new | Where-Object { $_.Contains('WebView2 Runtime unavailable') }) { Write-Host "::warning::no WebView2 Runtime on the runner, skipped"; break }
+            if ($case -eq 'noscene' -and -not ($new | Where-Object { $_.Contains($fell) })) { throw "WebView2 without scene.dll did not fall back to WPF" }
+          }
       - name: 收集日志
         if: always()
         run: |
