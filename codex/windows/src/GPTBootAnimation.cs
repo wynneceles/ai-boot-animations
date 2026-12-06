@@ -73,6 +73,7 @@ namespace GPTBootAnimation
         public static Config Load()
         {
             var c = new Config();
+            if (Dev.FreshConfig) return c;   // 测试：默认设置，不碰用户的设置文件
             try
             {
                 if (File.Exists(FilePath))
@@ -533,6 +534,8 @@ namespace GPTBootAnimation
         public static int RecycleEvery = 10;    // --recycle-every 圈：每放这么多圈，把后台待命的播放器换成新的（0 = 不换）
         public static double HeartbeatSec = 600; // --heartbeat 秒：循环背景每隔多久往日志里报一次平安
         public static double PerfSec = 0;       // --perf-log 秒：每隔这么久往日志里记一次 CPU / 内存（测性能用）
+        public static bool FreshConfig;        // --fresh-config：不读也不写用户的设置文件，一律用默认设置（测试用，免得用户开着静态背景）
+        public static bool NoAutoPause;        // --no-auto-pause：不因没人操作 / 被遮挡自动暂停，只记日志（测试用）
         public static bool Reclaim = false;     // --reclaim：关掉播放器后主动回收一次内存（诊断用，默认关：全量回收可能让画面卡一下）
         // --overlay-mode：浮层怎么做。hosted = 系统分层外壳窗口 + 里面嵌 WPF 画面（默认）；
         // perpixel = 老的 WPF 逐像素透明窗口（只为对比性能）；opaque = 完全不透明（只为测性能下限，画面不对）
@@ -1853,6 +1856,12 @@ namespace GPTBootAnimation
         void SetAutoReason(int why, bool on, string log)
         {
             bool was = (autoWhy & why) != 0;
+            if (on && Dev.NoAutoPause && why != AutoHidden)
+            {
+                // 测试：只记下来（测内存的脚本看到这行就把这一组判作受干扰），不真的暂停
+                if (!was) Log.W("（测试）忽略自动暂停：" + log);
+                return;
+            }
             if (on) autoWhy |= why;
             else { autoWhy &= ~why; autoMuted &= ~why; }   // 原因消失：用户对它点过的「继续」也作废，下次再出现照常暂停
             if (on != was) Log.W(log);
@@ -2424,7 +2433,13 @@ namespace GPTBootAnimation
         [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
         static int Run(string[] args)
         {
-            GpuPref.Ensure();   // 要在 WPF 建立显卡渲染之前设好
+            // --log-file：日志写到指定文件（测试用，每次一份，不跟常驻程序的日志混）
+            int lf = Array.IndexOf(args, "--log-file");
+            if (lf >= 0 && lf + 1 < args.Length) Log.FilePath = args[lf + 1];
+            if (Array.IndexOf(args, "--fresh-config") >= 0) Dev.FreshConfig = true;
+            if (Array.IndexOf(args, "--no-auto-pause") >= 0) Dev.NoAutoPause = true;
+            // 测试运行不写显卡偏好（不在注册表里给测试用的 exe 留记录）
+            if (Array.IndexOf(args, "--target-title") < 0 && Array.IndexOf(args, "--render-subtitle") < 0) GpuPref.Ensure();   // 要在 WPF 建立显卡渲染之前设好
             // --software-only：WPF 画面改成纯软件渲染（诊断内存上涨用，视频解码是否仍走显卡由系统决定）
             if (Array.IndexOf(args, "--software-only") >= 0) System.Windows.Media.RenderOptions.ProcessRenderMode = System.Windows.Interop.RenderMode.SoftwareOnly;
             bool test = Array.IndexOf(args, "--target-title") >= 0 || Array.IndexOf(args, "--render-subtitle") >= 0 || Array.IndexOf(args, "--bench") >= 0;
