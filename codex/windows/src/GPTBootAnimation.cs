@@ -537,6 +537,14 @@ namespace GPTBootAnimation
         public static double PerfSec = 0;       // --perf-log 秒：每隔这么久往日志里记一次 CPU / 内存（测性能用）
         public static bool FreshConfig;        // --fresh-config：不读也不写用户的设置文件，一律用默认设置（测试用，免得用户开着静态背景）
         public static bool NoAutoPause;        // --no-auto-pause：不因没人操作 / 被遮挡自动暂停，只记日志（测试用）
+        public static int RebuildGiveUp = 6;    // 连续自愈这么多次都没稳住：这次先停在开屏最后一帧，不再反复重建（反复重建每次都留一截内存不还）
+        // 空闲自重启（兜底）：ChatGPT 关掉、播放收工后，常驻进程的内存比健康时高出一截就悄悄重启自己，重启后内存回到开机时的样子
+        public static double IdleCheckSec = 10;   // --idle-check 秒：空闲时多久看一次内存
+        public static double IdleSettleSec = 20;  // --idle-settle 秒：收工后先等这么久再看（让播放器、显存先释放）
+        public static int IdleMarginMB = 200;     // --idle-margin MB：比空闲基线高出这么多就算偏高
+        public static int IdleCapMB = 800;        // --idle-cap MB：还没有基线（第一次播放就出过故障）时的绝对上限
+        public static int RestartPerHour = 3;     // 一小时内最多自重启几次（跨进程记在 restarts.txt）
+        public static double RestartMinGapSec = 600; // --restart-min-gap 秒：两次自重启至少隔多久
         public static bool Reclaim = false;     // --reclaim：关掉播放器后主动回收一次内存（诊断用，默认关：全量回收可能让画面卡一下）
         // --overlay-mode：浮层怎么做。hosted = 系统分层外壳窗口 + 里面嵌 WPF 画面（默认）；
         // perpixel = 老的 WPF 逐像素透明窗口（只为对比性能）；opaque = 完全不透明（只为测性能下限，画面不对）
@@ -567,6 +575,65 @@ namespace GPTBootAnimation
                 }
             }
             catch (Exception ex) { return "性能采样失败：" + ex.Message; }
+        }
+
+        /// 私有内存（MB），读不到返回 -1
+        public static long PrivateMB()
+        {
+            try { using (var p = Process.GetCurrentProcess()) return p.PrivateMemorySize64 / 1048576; } catch { return -1; }
+        }
+
+        /// 简短的内存 / 句柄记录，不动 CPU 采样的基准
+        public static string Mem()
+        {
+            try { using (var p = Process.GetCurrentProcess()) return "私有 " + (p.PrivateMemorySize64 / 1048576) + "MB，句柄 " + p.HandleCount; }
+            catch (Exception ex) { return "内存读不到：" + ex.Message; }
+        }
+    }
+
+    /// 自重启次数记录（跨进程）：%LOCALAPPDATA%\GPTBootAnimation\restarts.txt，每行一次重启的 UTC 时间刻度
+    public static class RestartBudget
+    {
+        static string FilePath { get { return Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "GPTBootAnimation", "restarts.txt"); } }
+
+        static List<long> Recent()
+        {
+            var list = new List<long>();
+            try
+            {
+                if (!File.Exists(FilePath)) return list;
+                long cut = DateTime.UtcNow.AddHours(-1).Ticks;
+                foreach (var line in File.ReadAllLines(FilePath))
+                {
+                    long t;
+                    if (long.TryParse(line.Trim(), out t) && t >= cut && t <= DateTime.UtcNow.AddMinutes(5).Ticks) list.Add(t);
+                }
+            }
+            catch { }
+            return list;
+        }
+
+        /// 还能不能重启；不能时 why 说明原因
+        public static bool Allow(out string why)
+        {
+            var r = Recent();
+            why = null;
+            if (r.Count >= Dev.RestartPerHour) { why = "一小时内已经自重启 " + r.Count + " 次"; return false; }
+            if (r.Count > 0 && (DateTime.UtcNow - new DateTime(r.Max(), DateTimeKind.Utc)).TotalSeconds < Dev.RestartMinGapSec)
+            { why = "离上次自重启不到 " + (int)Dev.RestartMinGapSec + " 秒"; return false; }
+            return true;
+        }
+
+        public static void Record()
+        {
+            try
+            {
+                var r = Recent();
+                r.Add(DateTime.UtcNow.Ticks);
+                Directory.CreateDirectory(Path.GetDirectoryName(FilePath));
+                File.WriteAllLines(FilePath, r.Select(x => x.ToString(CultureInfo.InvariantCulture)).ToArray());
+            }
+            catch (Exception ex) { Log.W("自重启记录写不进去：" + ex.Message); }
         }
     }
 
@@ -659,9 +726,10 @@ namespace GPTBootAnimation
         readonly Stopwatch clock = Stopwatch.StartNew();
         long nextSampleMs, lastSampleMs, lastMoveMs, lastRecoverMs = -1, nextBeatMs, nextStallTestMs, pendingAt;
         double lastPos = -1;
-        int laps, recoveries, failStreak, missedEnds;
-        bool verifying;
+        int laps, recoveries, failStreak, missedEnds, lapsAtRebuild;
+        bool verifying, pendingSoft, degraded;
         string pendingWhy;
+        readonly List<MediaElement> fading = new List<MediaElement>();   // 正在淡出、等着关掉的旧播放器（收工时也要能找到它们）
         MediaElement retiring; long retireT0;   // 重建时旧画面先盖着，新播放器动起来再撤
         Dispatcher disp;
         SessionSwitchEventHandler onSession;
@@ -813,9 +881,9 @@ namespace GPTBootAnimation
             {
                 var r = e.Reason;
                 if (r == SessionSwitchReason.SessionUnlock || r == SessionSwitchReason.ConsoleConnect || r == SessionSwitchReason.RemoteConnect)
-                    disp.BeginInvoke(new Action(delegate { LaterRebuild("解锁 / 切回桌面（" + r + "）"); }));
+                    disp.BeginInvoke(new Action(delegate { LaterRebuild("解锁 / 切回桌面（" + r + "）", 2000, true); }));
             };
-            onDisplay = delegate { disp.BeginInvoke(new Action(delegate { LaterRebuild("显示器设置变了"); })); };
+            onDisplay = delegate { disp.BeginInvoke(new Action(delegate { LaterRebuild("显示器设置变了", 2000, true); })); };
             try { SystemEvents.SessionSwitch += onSession; SystemEvents.DisplaySettingsChanged += onDisplay; }
             catch (Exception ex) { Log.W("系统事件订阅失败：" + ex.Message); }
             nextBeatMs = (long)(Dev.HeartbeatSec * 1000);
@@ -986,7 +1054,7 @@ namespace GPTBootAnimation
                 if (!introGone) { introGone = true; HideSubtitles(); CloseTop(); }
                 EnterStatic(img, fade, fade);
             }
-            else if (!config.StaticBackground && isStatic) LeaveStatic();
+            else if (!config.StaticBackground && isStatic && !degraded) LeaveStatic(); // 自愈放弃后的定格：这次播放里不再恢复循环
         }
 
         /// 盖上最后一帧（fade 秒淡入），stopAfter 秒后把所有播放器停掉关掉——不只是暂停，解码器都释放
@@ -1015,6 +1083,7 @@ namespace GPTBootAnimation
                 DropCandidate();
                 swapFrom = null; swapTo = null; handFrom = null; handTo = null;
                 foreach (var m in new[] { loopA, loopB, retiring }) DisposePlayer(m);
+                foreach (var m in fading.ToArray()) DisposePlayer(m);
                 loopA = null; loopB = null; activeLoop = null; retiring = null;
                 if (intro != null) { introClosing = true; try { intro.Visibility = Visibility.Collapsed; intro.Stop(); intro.Close(); } catch { } }
                 Log.W("静态背景：停在开屏最后一帧，播放器已全部关掉");
@@ -1097,10 +1166,14 @@ namespace GPTBootAnimation
         void DisposePlayer(MediaElement m)
         {
             if (m == null) return;
+            fading.Remove(m);
             m.MediaEnded -= OnLoopEnded;
             m.MediaFailed -= OnLoopFailed;
-            try { m.Stop(); m.Close(); m.Source = null; } catch { }
-            grid.Children.Remove(m);
+            try { m.BeginAnimation(UIElement.OpacityProperty, null); } catch { }
+            try { m.Stop(); } catch (Exception ex) { Log.W("关播放器：Stop 出错（" + ex.Message + "），接着关"); }
+            try { m.Close(); } catch (Exception ex) { Log.W("关播放器：Close 出错（" + ex.Message + "），接着关"); }
+            try { m.Source = null; } catch { }
+            try { grid.Children.Remove(m); } catch { }
             Reclaim.Soon();
         }
 
@@ -1258,13 +1331,19 @@ namespace GPTBootAnimation
         // ── 自愈 ──
 
         /// 过一会儿再重建（系统刚唤醒、刚解锁时显卡可能还没缓过来）。连着来好几次只算最后一次
-        void LaterRebuild(string why) { LaterRebuild(why, 2000); }
-        void LaterRebuild(string why, int delayMs)
+        void LaterRebuild(string why) { LaterRebuild(why, 2000, false); }
+        void LaterRebuild(string why, int delayMs) { LaterRebuild(why, delayMs, false); }
+        /// soft：解锁、显示器设置变了这类「可能」坏掉的情况。到点时画面还在正常走就不重建（重建一次会留一截内存）
+        void LaterRebuild(string why, int delayMs, bool soft)
         {
             if (phase == Phase.Done || isStatic) return; // 静态背景没有播放器，不用重建
+            pendingSoft = soft && (pendingAt == 0 || pendingSoft); // 已经排着一个非 soft 的，就保持非 soft
             pendingWhy = why;
             pendingAt = clock.ElapsedMilliseconds + delayMs;
         }
+
+        public int Recoveries { get { return recoveries; } }
+        public bool Degraded { get { return degraded; } }
 
         /// 把两个循环播放器都换成新的。旧的正在显示的那个先盖着，新的动起来再撤，不闪黑
         /// 不管是谁要求的重建（卡住、报错、解锁唤醒），都走这同一道门：连着修不好就放慢，
@@ -1275,12 +1354,23 @@ namespace GPTBootAnimation
             long now = clock.ElapsedMilliseconds;
             long gap = failStreak < 3 ? 8000 : 60000;
             if (lastRecoverMs >= 0 && now - lastRecoverMs < gap) return false;
+            if (failStreak >= Dev.RebuildGiveUp && !degraded)
+            {
+                var img = LoadStill();
+                if (img != null)
+                {
+                    degraded = true;
+                    Log.W("连续 " + failStreak + " 次自愈都没稳住（这次是" + why + "），先停在开屏最后一帧，不再反复重建；ChatGPT 关掉重开后照常放循环。" + Perf.Mem());
+                    EnterStatic(img, 0.3, 0.3);
+                    return true;
+                }
+            }
             DropCandidate();
             failStreak++;
-            recoveries++; lastRecoverMs = now;
+            recoveries++; lastRecoverMs = now; lapsAtRebuild = laps;
             double p = -1;
             try { if (activeLoop != null) p = activeLoop.Position.TotalSeconds; } catch { }
-            Log.W("循环背景自动恢复（" + why + "）：第 " + recoveries + " 次，已循环 " + laps + " 圈，当时进度 " + p.ToString("0.00", CultureInfo.InvariantCulture) + " 秒");
+            Log.W("循环背景自动恢复（" + why + "）：第 " + recoveries + " 次，已循环 " + laps + " 圈，当时进度 " + p.ToString("0.00", CultureInfo.InvariantCulture) + " 秒，重建前" + Perf.Mem());
             if (swapFrom != null && swapFrom == intro) FinishSwap(); // 开屏还盖着就收掉
             // 正在接缝的话，屏幕上看到的是还盖着的旧播放器，留它盖着；
             // 上一次重建的新播放器还没动起来、旧画面还盖着的话，屏幕上看到的是那个旧画面，继续让它盖着
@@ -1313,6 +1403,7 @@ namespace GPTBootAnimation
             // 云端实测：新播放器进度刚过 0.3 秒时画面还会黑一两帧，那时撤掉旧画面就闪黑；以前 2.5 秒没动也照撤，撤完是一块空白
             if (activeLoop.Position.TotalSeconds < 1.0 && now - retireT0 < 20000) return;
             var r = retiring; retiring = null;
+            fading.Add(r);
             var fade = new DoubleAnimation(0, TimeSpan.FromSeconds(0.25));
             fade.Completed += delegate { DisposePlayer(r); };
             r.BeginAnimation(UIElement.OpacityProperty, fade);
@@ -1339,7 +1430,9 @@ namespace GPTBootAnimation
             if (Math.Abs(p - lastPos) > 0.0005)
             {
                 lastPos = p; lastMoveMs = now;
-                if (verifying && p > 0.3) { verifying = false; failStreak = 0; Log.W("恢复成功：循环背景又动起来了"); }
+                if (verifying && p > 0.3) { verifying = false; Log.W("恢复成功：循环背景又动起来了，" + Perf.Mem()); }
+                // 动一下又卡住不算好：稳稳放完一整圈、离上次重建也过了 10 秒，才把「连着修不好」的计数清零（不然一直停在 8 秒档反复重建）
+                if (failStreak > 0 && !verifying && laps > lapsAtRebuild && now - lastRecoverMs > 10000) { failStreak = 0; Log.W("循环背景稳稳放完一圈，自愈计数清零"); }
                 return;
             }
             long stuck = now - lastMoveMs;
@@ -1422,7 +1515,13 @@ namespace GPTBootAnimation
             ApplyPause(false); // 两种原因都登记完再统一决定停不停；被时机保护推迟的自动暂停也在这里尽快补上
             if (pendingAt > 0 && now >= pendingAt && !hidden && !paused && phase == Phase.Revealed && introGone) // 暂停时先不重建，继续播放后再补
             {
-                pendingAt = RebuildLoops(pendingWhy) ? 0 : now + 1000; // 被退避挡住就过一秒再问
+                if (pendingSoft && lastPos >= 0 && now - lastMoveMs < 1000 && swapFrom == null && retiring == null && !verifying)
+                {
+                    Log.W(pendingWhy + "：画面还在正常走，不重建");
+                    pendingAt = 0; pendingSoft = false;
+                }
+                else pendingAt = RebuildLoops(pendingWhy) ? 0 : now + 1000; // 被退避挡住就过一秒再问
+                if (pendingAt == 0) pendingSoft = false;
             }
             Watchdog(now);
 
@@ -1778,8 +1877,12 @@ namespace GPTBootAnimation
             hooks.Clear();
             try { SystemEvents.SessionSwitch -= onSession; SystemEvents.DisplaySettingsChanged -= onDisplay; } catch { }
             if (powerNotify != IntPtr.Zero) { try { Native.UnregisterPowerSettingNotification(powerNotify); } catch { } powerNotify = IntPtr.Zero; }
-            foreach (var m in new[] { intro, loopA, loopB, retiring, candidate })
-                if (m != null) { try { m.Stop(); m.Close(); } catch { } }
+            // 所有播放器（包括正在淡出的旧播放器、待命候选）都完整关掉：停、关、清视频源、移出画面；某一个出错也接着关别的
+            try { DropCandidate(); } catch (Exception ex) { Log.W("收工：丢候选播放器出错：" + ex.Message); }
+            var all = new List<MediaElement> { intro, loopA, loopB, retiring };
+            all.AddRange(fading);
+            foreach (var m in all)
+                if (m != null) { try { DisposePlayer(m); } catch (Exception ex) { Log.W("收工：关播放器出错：" + ex.Message); } }
             CloseTop();
             try
             {
@@ -1788,7 +1891,7 @@ namespace GPTBootAnimation
                 if (overlay != null) overlay.Close();
             }
             catch (Exception ex) { Log.W("关浮层出错：" + ex.Message); }
-            Log.W("播放结束");
+            Log.W("播放结束，" + Perf.Mem() + "，这次自动恢复 " + recoveries + " 次");
             if (onDone != null) onDone();
         }
 
@@ -2056,6 +2159,12 @@ namespace GPTBootAnimation
         readonly string[] args;
         bool testMode;
         bool menuLoading;
+        // 空闲自重启
+        DispatcherTimer idleTimer;
+        DateTime showEndedAt = DateTime.MinValue;
+        bool lastShowHealthy, idleSampled, handingOff, inDialog, quitting, budgetLogged, settingsWaitLogged;
+        long idleBaselineMB;
+        int idleOverStreak;
 
         public App(string[] args) { this.args = args; ShutdownMode = ShutdownMode.OnExplicitShutdown; }
 
@@ -2078,7 +2187,8 @@ namespace GPTBootAnimation
             Config = Config.Load();
             LoadFont();
             Finder.TestTitle = Arg("--target-title");
-            testMode = Finder.TestTitle != null || Has("--bench"); // --bench：对着真正的目标程序跑一遍测试流程（测性能用），不找记事本
+            testMode = (Finder.TestTitle != null || Has("--bench")) && !Has("--resident-test"); // --bench：对着真正的目标程序跑一遍测试流程（测性能用），不找记事本
+            // --resident-test：按常驻程序的流程跑（单实例锁、发现窗口就放、收工后空闲自重启），只是把记事本当 ChatGPT（CI 测自重启交接用）
             Dev.LoopCutSec = ArgD("--loop-cut", Dev.LoopCutSec);
             Dev.StallTestSec = ArgD("--stall-test", Dev.StallTestSec);
             Dev.RecycleEvery = (int)ArgD("--recycle-every", Dev.RecycleEvery);
@@ -2086,6 +2196,13 @@ namespace GPTBootAnimation
             Dev.HeartbeatSec = ArgD("--heartbeat", Dev.HeartbeatSec);
             Dev.PerfSec = ArgD("--perf-log", Dev.PerfSec);
             if (Has("--reclaim")) Dev.Reclaim = true;
+            Dev.RebuildGiveUp = (int)ArgD("--rebuild-give-up", Dev.RebuildGiveUp);
+            Dev.IdleCheckSec = ArgD("--idle-check", Dev.IdleCheckSec);
+            Dev.IdleSettleSec = ArgD("--idle-settle", Dev.IdleSettleSec);
+            Dev.IdleMarginMB = (int)ArgD("--idle-margin", Dev.IdleMarginMB);
+            Dev.IdleCapMB = (int)ArgD("--idle-cap", Dev.IdleCapMB);
+            Dev.RestartMinGapSec = ArgD("--restart-min-gap", Dev.RestartMinGapSec);
+            RenderCapability.TierChanged += delegate { Log.W("显卡渲染等级变了：现在 " + (RenderCapability.Tier >> 16) + "，" + Perf.Mem()); };
             var om = Arg("--overlay-mode");
             if (om == "perpixel" || om == "hosted" || om == "opaque") Dev.OverlayMode = om;
             Log.W("启动 " + string.Join(" ", args) + "  程序目录 " + AppDomain.CurrentDomain.BaseDirectory + "  缩放模式 " + Program.DpiMode
@@ -2106,12 +2223,32 @@ namespace GPTBootAnimation
 
             // 开机时 ChatGPT 已经开着：不补播
             var t0 = Finder.Find();
-            if (t0.Valid && !testMode) seenPids.Add(t0.Pid);
+            string seenArg = Arg("--seen");
+            if (Has("--restart-id") && seenArg != null)
+            {
+                // 空闲自重启接手：只把旧进程见过的 ChatGPT 记成「见过」；交接这几秒里新开的 ChatGPT 照常放开屏
+                foreach (var part in seenArg.Split(','))
+                {
+                    uint sp;
+                    if (uint.TryParse(part, out sp)) seenPids.Add(sp);
+                }
+                Log.W("重启接手：旧进程见过的 ChatGPT " + seenArg + "，现在 " + (t0.Valid ? "pid=" + t0.Pid : "没开"));
+            }
+            else if (t0.Valid && !testMode) seenPids.Add(t0.Pid);
             if (t0.Valid && !testMode && Has("--resume-loop")) { Start(t0, false); if (show != null && Has("--paused")) show.StartPaused = true; } // 切换显卡重启前正在放：接着放循环背景
 
             watch = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(400) };
             watch.Tick += delegate { Watch(); };
             watch.Start();
+
+            if (!testMode)
+            {
+                idleTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(Math.Max(1, Dev.IdleCheckSec)) };
+                idleTimer.Tick += delegate { IdleCheck(); };
+                idleTimer.Start();
+            }
+
+            Program.SignalHandoff();
 
             if (testMode) RunTest();
             else
@@ -2135,6 +2272,7 @@ namespace GPTBootAnimation
         // 每 0.4 秒看一眼：ChatGPT 有没有新开（新的进程号 = 新启动）
         void Watch()
         {
+            if (handingOff || quitting) return;
             var t = Finder.Find();
             if (!t.Valid || seenPids.Contains(t.Pid)) return;
             seenPids.Add(t.Pid);
@@ -2149,9 +2287,104 @@ namespace GPTBootAnimation
         {
             if (show != null) show.Teardown();
             Show s = null;
-            s = new Show(t, Config, withIntro, delegate { if (show == s) show = null; RefreshMenu(); });
+            s = new Show(t, Config, withIntro, delegate { if (show == s) { show = null; OnShowEnded(s); } RefreshMenu(); });
             show = s;
             RefreshMenu();
+        }
+
+        void OnShowEnded(Show s)
+        {
+            showEndedAt = DateTime.UtcNow;
+            lastShowHealthy = s.Recoveries == 0 && !s.Degraded;
+            idleSampled = false; idleOverStreak = 0; budgetLogged = false; settingsWaitLogged = false;
+        }
+
+        /// 收工后空闲时看内存：第一次健康播放收工后的空闲内存当基线，之后连续 3 次比基线高出 Dev.IdleMarginMB 就悄悄重启自己。
+        /// 还没有基线（第一次播放就出过故障）时按绝对上限 Dev.IdleCapMB。播放中不重启
+        void IdleCheck()
+        {
+            if (show != null || handingOff || quitting || showEndedAt == DateTime.MinValue) return;
+            if ((DateTime.UtcNow - showEndedAt).TotalSeconds < Dev.IdleSettleSec) return;
+            if (!idleSampled)
+            {
+                idleSampled = true;
+                GC.Collect(); GC.WaitForPendingFinalizers(); GC.Collect(); // 空闲时回收一次，不影响画面
+                Log.W("收工后空闲：" + Perf.Mem() + (idleBaselineMB > 0 ? "，基线 " + idleBaselineMB + "MB" : ""));
+            }
+            long p = Perf.PrivateMB();
+            if (p < 0) return;
+            if (idleBaselineMB == 0 && lastShowHealthy)
+            {
+                idleBaselineMB = p;
+                Log.W("空闲内存基线定为 " + p + "MB（这次播放没出故障）");
+                return;
+            }
+            long limit = idleBaselineMB > 0 ? idleBaselineMB + Dev.IdleMarginMB : Dev.IdleCapMB;
+            if (p <= limit) { idleOverStreak = 0; return; }
+            idleOverStreak++;
+            if (idleOverStreak <= 3) Log.W("空闲内存 " + p + "MB 超过 " + limit + "MB（连续第 " + idleOverStreak + " 次）");
+            if (idleOverStreak >= 3) TryIdleRestart(p, limit);
+        }
+
+        static string Quote(string a)
+        {
+            if (a.Length > 0 && a.IndexOfAny(new[] { ' ', '\t', '"' }) < 0) return a;
+            string q = a.Replace("\"", "\\\"");
+            if (q.EndsWith("\\")) q += "\\"; // 结尾的反斜杠别把收尾引号转义掉
+            return "\"" + q + "\"";
+        }
+
+        /// 空闲自重启：起新进程 → 放开单实例锁 → 等新进程拿到锁并回话 → 旧进程退出。新进程没接上就杀掉它、拿回锁继续常驻
+        void TryIdleRestart(long p, long limit)
+        {
+            if (inDialog || quitting) return;
+            if (settings != null && settings.IsVisible)
+            {
+                if (!settingsWaitLogged) { settingsWaitLogged = true; Log.W("该重启了，但设置窗口开着，等关掉再说"); }
+                return;
+            }
+            string why;
+            if (!RestartBudget.Allow(out why))
+            {
+                if (!budgetLogged) { budgetLogged = true; Log.W("该重启了，但" + why + "，这次先不重启"); }
+                return;
+            }
+            handingOff = true;
+            string id = Guid.NewGuid().ToString("N").Substring(0, 8);
+            var keep = new List<string>();
+            string[] drop = { "--restart-after", "--restart-id", "--seen" };
+            for (int i = 0; i < args.Length; i++)
+            {
+                if (Array.IndexOf(drop, args[i]) >= 0) { i++; continue; }        // 带值的一次性参数
+                if (args[i] == "--settings" || args[i] == "--resume-loop" || args[i] == "--paused") continue;
+                keep.Add(Quote(args[i]));
+            }
+            string seen = seenPids.Count > 0 ? string.Join(",", seenPids.Select(x => x.ToString(CultureInfo.InvariantCulture)).ToArray()) : "-";
+            string a = "--restart-after " + Process.GetCurrentProcess().Id + " --restart-id " + id + " --seen " + seen + (keep.Count > 0 ? " " + string.Join(" ", keep.ToArray()) : "");
+            RestartBudget.Record();
+            using (var ready = new EventWaitHandle(false, EventResetMode.ManualReset, Program.MutexName + ".restart." + id))
+            {
+                Process child;
+                try { child = Process.Start(new ProcessStartInfo(Process.GetCurrentProcess().MainModule.FileName, a) { UseShellExecute = false }); }
+                catch (Exception ex) { Log.W("自重启失败（起不来新进程：" + ex.Message + "），继续常驻"); handingOff = false; return; }
+                Log.W("空闲内存偏高（" + p + "MB，上限 " + limit + "MB），重启自己（交接 " + id + "，新进程 pid=" + child.Id + "）：" + a);
+                Program.ReleaseSingle();
+                if (ready.WaitOne(15000))
+                {
+                    Log.W("交接 " + id + " 成功，旧进程退出");
+                    Quit();
+                    return;
+                }
+                Log.W("交接 " + id + " 失败：新进程 15 秒没接手，旧进程继续常驻");
+                try { if (!child.HasExited) { child.Kill(); child.WaitForExit(3000); } } catch (Exception ex) { Log.W("结束没接上的新进程出错：" + ex.Message); }
+                if (!Program.ReacquireSingle(5000))
+                {
+                    Log.W("单实例锁已经在新进程手里，旧进程退出");
+                    Quit();
+                    return;
+                }
+                handingOff = false;
+            }
         }
 
         bool StartOnCurrent(bool withIntro)
@@ -2198,8 +2431,14 @@ namespace GPTBootAnimation
 
         public void Uninstall()
         {
-            var r = MessageBox.Show("会删除这个小程序、开机自启、设置和日志。ChatGPT 本身没有被改过，卸载后就是原装的样子。",
-                "卸载 GPT 开机动画？", MessageBoxButton.OKCancel, MessageBoxImage.Question);
+            MessageBoxResult r;
+            inDialog = true;
+            try
+            {
+                r = MessageBox.Show("会删除这个小程序、开机自启、设置和日志。ChatGPT 本身没有被改过，卸载后就是原装的样子。",
+                    "卸载 GPT 开机动画？", MessageBoxButton.OKCancel, MessageBoxImage.Question);
+            }
+            finally { inDialog = false; }
             if (r != MessageBoxResult.OK) return;
             if (show != null) show.Teardown();
             string script = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "uninstall.ps1");
@@ -2216,9 +2455,15 @@ namespace GPTBootAnimation
         public void SetGpu(int pref)
         {
             if (pref == GpuPref.Current()) return;
-            var r = MessageBox.Show("改成「" + GpuPref.Name(pref) + "」需要重启这个小程序（一两秒），正在放的循环背景会接着放。\n\n"
-                + "哪个更省电、更流畅因电脑而异：换完可以在任务管理器里看看 CPU 占用，不合适再换回来。",
-                "切换渲染显卡", MessageBoxButton.OKCancel, MessageBoxImage.Question);
+            MessageBoxResult r;
+            inDialog = true;
+            try
+            {
+                r = MessageBox.Show("改成「" + GpuPref.Name(pref) + "」需要重启这个小程序（一两秒），正在放的循环背景会接着放。\n\n"
+                    + "哪个更省电、更流畅因电脑而异：换完可以在任务管理器里看看 CPU 占用，不合适再换回来。",
+                    "切换渲染显卡", MessageBoxButton.OKCancel, MessageBoxImage.Question);
+            }
+            finally { inDialog = false; }
             if (r != MessageBoxResult.OK) { if (settings != null) settings.Refresh(); return; }
             if (!GpuPref.Set(pref)) { MessageBox.Show("没改成，详情见日志。", "切换渲染显卡"); return; }
             bool resume = show != null && show.Playing;
@@ -2235,6 +2480,8 @@ namespace GPTBootAnimation
 
         void Quit()
         {
+            quitting = true;
+            if (idleTimer != null) idleTimer.Stop();
             if (tray != null) { tray.Visible = false; tray.Dispose(); }
             Shutdown();
         }
@@ -2424,6 +2671,33 @@ namespace GPTBootAnimation
     public static class Program
     {
         public static string DpiMode = "";
+        public const string MutexName = @"Local\io.github.celestewynne0506-pixel.gpt-boot-animation";
+        static Mutex single;
+        public static string HandoffId;   // 空闲自重启接手：启动完成后通知旧进程
+
+        /// 新进程启动完成：告诉旧进程可以退出了
+        public static void SignalHandoff()
+        {
+            if (HandoffId == null) return;
+            string id = HandoffId; HandoffId = null;
+            try { using (var ok = EventWaitHandle.OpenExisting(MutexName + ".restart." + id)) ok.Set(); Log.W("重启接手成功（交接 " + id + "）"); }
+            catch (Exception ex) { Log.W("重启接手：通知旧进程出错（" + ex.Message + "）"); }
+        }
+
+        /// 空闲自重启交接：放开单实例锁让新进程拿（必须在主线程，也就是拿锁的线程上调）
+        public static void ReleaseSingle()
+        {
+            try { if (single != null) single.ReleaseMutex(); } catch (Exception ex) { Log.W("放开单实例锁出错：" + ex.Message); }
+        }
+
+        /// 交接失败时拿回单实例锁；拿不到（新进程已经拿着）返回 false
+        public static bool ReacquireSingle(int ms)
+        {
+            if (single == null) return true;
+            try { return single.WaitOne(ms); }
+            catch (AbandonedMutexException) { return true; } // 新进程被结束、锁被遗弃：拿到了
+            catch (Exception ex) { Log.W("拿回单实例锁出错：" + ex.Message); return false; }
+        }
         [STAThread]
         public static int Main(string[] args)
         {
@@ -2446,7 +2720,8 @@ namespace GPTBootAnimation
             if (Array.IndexOf(args, "--target-title") < 0 && Array.IndexOf(args, "--render-subtitle") < 0) GpuPref.Ensure();   // 要在 WPF 建立显卡渲染之前设好
             // --software-only：WPF 画面改成纯软件渲染（诊断内存上涨用，视频解码是否仍走显卡由系统决定）
             if (Array.IndexOf(args, "--software-only") >= 0) System.Windows.Media.RenderOptions.ProcessRenderMode = System.Windows.Interop.RenderMode.SoftwareOnly;
-            bool test = Array.IndexOf(args, "--target-title") >= 0 || Array.IndexOf(args, "--render-subtitle") >= 0 || Array.IndexOf(args, "--bench") >= 0;
+            bool test = (Array.IndexOf(args, "--target-title") >= 0 || Array.IndexOf(args, "--render-subtitle") >= 0 || Array.IndexOf(args, "--bench") >= 0)
+                && Array.IndexOf(args, "--resident-test") < 0;
             Mutex mutex = null;
             EventWaitHandle showEvent = null;
             int ri = Array.IndexOf(args, "--restart-after");
@@ -2460,8 +2735,18 @@ namespace GPTBootAnimation
             if (!test)
             {
                 bool created;
-                mutex = new Mutex(true, @"Local\io.github.celestewynne0506-pixel.gpt-boot-animation", out created);
-                showEvent = new EventWaitHandle(false, EventResetMode.AutoReset, @"Local\io.github.celestewynne0506-pixel.gpt-boot-animation.show");
+                mutex = new Mutex(true, MutexName, out created);
+                showEvent = new EventWaitHandle(false, EventResetMode.AutoReset, MutexName + ".show");
+                int rid = Array.IndexOf(args, "--restart-id");
+                if (!created && ri >= 0)
+                {
+                    // 重启（换显卡 / 空闲自重启）：旧进程还没放手就等它，不要误当成「再开一次」去弹设置窗口然后退出
+                    try { created = mutex.WaitOne(rid >= 0 ? 10000 : 15000); }
+                    catch (AbandonedMutexException) { created = true; } // 旧进程直接退出、没放锁：锁归我们
+                    if (!created) { Log.W("重启接手失败：等不到旧进程放开单实例锁，退出"); return 0; }
+                }
+                if (created && rid >= 0 && rid + 1 < args.Length) HandoffId = args[rid + 1]; // 托盘等都建好后再回话（App.OnStartup 末尾）
+                if (created) single = mutex;
                 if (!created)
                 {
                     // 已经在运行：再打开一次 = 弹出设置窗口
