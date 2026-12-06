@@ -89,6 +89,78 @@ function MT-LogTime($line, $t0) {
   return ($d - $t0).TotalSeconds
 }
 
+# Chinese log markers, built from code points so this file stays ASCII
+$MT_T = @{
+  beat = (MT-Tag @(0x5FAA,0x73AF,0x80CC,0x666F,0x8FD0,0x884C,0x4E2D))
+  lap = (MT-Tag @(0x5DF2,0x5FAA,0x73AF))
+  covIn = (MT-Tag @(0x5FFD,0x7565,0x81EA,0x52A8,0x6682,0x505C,0xFF08,0x88AB,0x906E,0x6321))
+  covOut = (MT-Tag @(0x81EA,0x52A8,0x6682,0x505C,0x539F,0x56E0,0x6D88,0x5931,0xFF08,0x88AB,0x906E,0x6321))
+  idleIn = (MT-Tag @(0x5FFD,0x7565,0x81EA,0x52A8,0x6682,0x505C,0xFF08,0x6CA1,0x4EBA))
+  hidIn = (MT-Tag @(0x76EE,0x6807,0x7A97,0x53E3,0x770B,0x4E0D,0x89C1))
+  hidOut = (MT-Tag @(0x76EE,0x6807,0x7A97,0x53E3,0x53C8,0x770B,0x5F97,0x89C1))
+  static = (MT-Tag @(0x9759,0x6001,0x80CC,0x666F))
+  recover = (MT-Tag @(0x81EA,0x52A8,0x6062,0x590D,0xFF08))
+  replaced = (MT-Tag @(0x5F85,0x547D,0x64AD,0x653E,0x5668,0x6362,0x65B0))
+}
+
+# spans [start, end] (seconds since $t0) between an "enter" and an "exit" log marker; an open span runs to +infinity
+function MT-Spans($lines, $t0, $enter, $exit) {
+  $spans = @(); $open = $null
+  foreach ($l in $lines) {
+    $t = MT-LogTime $l $t0; if ($t -eq $null) { continue }
+    if ($l.Contains($enter)) { if ($open -eq $null) { $open = $t } }
+    elseif ($l.Contains($exit)) { if ($open -ne $null) { $spans += ,@($open, $t); $open = $null } }
+  }
+  if ($open -ne $null) { $spans += ,@($open, [double]::PositiveInfinity) }
+  return ,$spans
+}
+
+function MT-Beats($lines, $t0) {
+  $beats = @()
+  foreach ($l in $lines) {
+    if (-not $l.Contains($MT_T.beat)) { continue }
+    $i = $l.IndexOf($MT_T.lap); if ($i -lt 0) { continue }
+    $m = [regex]::Match($l.Substring($i), '\d+'); $bt = MT-LogTime $l $t0
+    if ($m.Success -and $bt -ne $null) { $beats += New-Object PSObject -Property @{ t = $bt; laps = [int]$m.Value } }
+  }
+  return ,$beats
+}
+
+# Was the loop really playing, undisturbed, from the first fitted sample ($a) to the last ($b)?
+# Returns the reasons it was not (empty = fine) plus notes.
+function MT-Judge($lines, $t0, $a, $b) {
+  $bad = @(); $info = @()
+  $beats = MT-Beats $lines $t0
+  # heartbeats inside [a, b], plus at most one just outside each end (within 20 s) as a clamp
+  $in = @($beats | Where-Object { $_.t -ge $a -and $_.t -le $b })
+  $pre = @($beats | Where-Object { $_.t -lt $a -and $_.t -ge $a - 20 }) | Select-Object -Last 1
+  $post = @($beats | Where-Object { $_.t -gt $b -and $_.t -le $b + 20 }) | Select-Object -First 1
+  $seq = @(); if ($pre) { $seq += $pre }; $seq += $in; if ($post) { $seq += $post }
+  if ($seq.Count -lt 2) { $bad += "too few heartbeats around the fit window ($($seq.Count))" }
+  else {
+    if ($seq[0].t -gt $a + 20) { $bad += ('first heartbeat at {0} s, fit starts at {1} s' -f [int]$seq[0].t, [int]$a) }
+    if ($seq[-1].t -lt $b - 20) { $bad += ('last heartbeat at {0} s, fit ends at {1} s' -f [int]$seq[-1].t, [int]$b) }
+    for ($i = 1; $i -lt $seq.Count; $i++) {
+      if ($seq[$i].t - $seq[$i - 1].t -gt 25) { $bad += ('no heartbeat between {0} s and {1} s' -f [int]$seq[$i - 1].t, [int]$seq[$i].t); break }
+    }
+    for ($i = 1; $i -lt $seq.Count; $i++) {
+      if ($seq[$i].laps -le $seq[$i - 1].laps) { $bad += ('loop stalled between {0} s and {1} s (laps {2} -> {3})' -f [int]$seq[$i - 1].t, [int]$seq[$i].t, $seq[$i - 1].laps, $seq[$i].laps); break }
+    }
+  }
+  # disturbances: any span that overlaps [a, b]
+  foreach ($k in @(@('covIn', 'covOut', 'Notepad covered'), @('hidIn', 'hidOut', 'target window hidden / minimized'))) {
+    foreach ($sp in (MT-Spans $lines $t0 $MT_T[$k[0]] $MT_T[$k[1]])) {
+      if ($sp[0] -le $b -and $sp[1] -ge $a) { $bad += ('{0} from {1} s to {2} s' -f $k[2], [int]$sp[0], $(if ([double]::IsInfinity($sp[1])) { 'end' } else { [int]$sp[1] })); break }
+    }
+  }
+  if (@($lines | Where-Object { $_.Contains($MT_T.static) }).Count) { $bad += 'static background was used' }
+  if (@($lines | Where-Object { $_.Contains($MT_T.idleIn) }).Count) { $info += 'idle auto-pause ignored (fine)' }
+  $last = $null; if ($beats.Count) { $last = $beats[-1].laps }
+  return @{ bad = $bad; info = $info; laps = $last
+    recover = @($lines | Where-Object { $_.Contains($MT_T.recover) }).Count
+    replaced = @($lines | Where-Object { $_.Contains($MT_T.replaced) }).Count }
+}
+
 function MemTest($Group, $Seconds = 300, $Warmup = 60) {
   $extra = @{ 'A' = ''; 'B' = ' --recycle-every 0'; 'C' = ' --software-only'; 'D' = ' --reclaim' }[$Group]
   if ($extra -eq $null) { Write-Host "unknown group $Group (use A B C D)"; return }
@@ -124,9 +196,12 @@ function MemTest($Group, $Seconds = 300, $Warmup = 60) {
     if (-not [MT.Native]::IsZoomed($h)) { throw 'Notepad did not open maximized' }
     [void][MT.Native]::SetForegroundWindow($h)
     Start-Sleep -Milliseconds 500
-    if ([MT.Native]::GetForegroundWindow() -ne $h) {
-      if ($MT_Interactive) { [void](Read-Host "Bring the Notepad window '$txtName' to the front (click it once), come back here and press Enter") ; [void][MT.Native]::SetForegroundWindow($h) }
-      else { $notes += 'WARNING Notepad is not the foreground window' }
+    $tries = 0
+    while ([MT.Native]::GetForegroundWindow() -ne $h) {
+      if (-not $MT_Interactive) { $notes += 'WARNING Notepad is not the foreground window'; break }
+      if (++$tries -gt 3) { throw 'Notepad could not be brought to the front' }
+      [void](Read-Host "Press Enter here, then within 5 seconds click once inside the Notepad window '$txtName'")
+      Start-Sleep -Seconds 6
     }
 
     $t0 = Get-Date
@@ -167,49 +242,22 @@ function MemTest($Group, $Seconds = 300, $Warmup = 60) {
 
   # ---- validity, from the app's own log ----
   $lines = @(Get-Content $log -Encoding UTF8 -ErrorAction SilentlyContinue)
-  $beatTag = MT-Tag @(0x5FAA,0x73AF,0x80CC,0x666F,0x8FD0,0x884C,0x4E2D)   # loop heartbeat line
-  $lapTag = MT-Tag @(0x5DF2,0x5FAA,0x73AF)
-  $beats = @()
-  if ($t0) {
-    foreach ($l in $lines) {
-      if (-not $l.Contains($beatTag)) { continue }
-      $i = $l.IndexOf($lapTag); if ($i -lt 0) { continue }
-      $m = [regex]::Match($l.Substring($i), '\d+'); $bt = MT-LogTime $l $t0
-      if ($m.Success -and $bt -ne $null) { $beats += New-Object PSObject -Property @{ t = $bt; laps = [int]$m.Value } }
-    }
-  }
-  # warm-up starts once the video is seen advancing
+  $beats = @(); if ($t0) { $beats = MT-Beats $lines $t0 }
+  # warm-up ends no earlier than 30 s after the video is first seen advancing
   $firstLap = $beats | Where-Object { $_.laps -ge 1 } | Select-Object -First 1
   $fitStart = $Warmup
   if ($firstLap) { $fitStart = [Math]::Max($Warmup, $firstLap.t + 30) } else { $status = 'INVALID'; $notes += 'loop never seen advancing in the log' }
   $fit = @($samples | Where-Object { $_.t -ge $fitStart })
   $xs = @($fit | ForEach-Object { $_.t }); $ps = @($fit | ForEach-Object { $_.priv })
-
-  # heartbeats must cover the whole fit window and keep counting up
-  $wb = @($beats | Where-Object { $_.t -ge $fitStart - 20 })
-  if ($wb.Count -lt 3) { $status = 'INVALID'; $notes += "too few heartbeats in the fit window ($($wb.Count))" }
-  else {
-    for ($i = 1; $i -lt $wb.Count; $i++) {
-      if ($wb[$i].laps -le $wb[$i - 1].laps) { $status = 'INVALID'; $notes += ('loop stalled between {0} s and {1} s (laps {2} -> {3})' -f [int]$wb[$i - 1].t, [int]$wb[$i].t, $wb[$i - 1].laps, $wb[$i].laps); break }
-    }
-    if ((MT-MaxGap @($wb | ForEach-Object { $_.t })) -gt 40) { $status = 'INVALID'; $notes += 'missing heartbeats (gap > 40 s)' }
-    if ($xs.Count -and $wb[-1].t -lt $xs[-1] - 30) { $status = 'INVALID'; $notes += ('heartbeats stop at {0} s, samples go to {1} s' -f [int]$wb[-1].t, [int]$xs[-1]) }
+  $recover = 0; $replaced = 0; $lastLaps = $null
+  if ($t0 -and $xs.Count) {
+    $j = MT-Judge $lines $t0 $xs[0] $xs[-1]
+    if ($j.bad.Count) { $status = 'INVALID'; $notes += $j.bad }
+    $notes += $j.info
+    $recover = $j.recover; $replaced = $j.replaced; $lastLaps = $j.laps
   }
-
-  # events inside the fit window
-  function InFit($tagCodes) { $tg = MT-Tag $tagCodes; return @($lines | Where-Object { $_.Contains($tg) -and ((MT-LogTime $_ $t0) -ge $fitStart - 5) }).Count }
-  $covered = InFit @(0x5FFD,0x7565,0x81EA,0x52A8,0x6682,0x505C,0xFF08,0x88AB,0x906E,0x6321)   # ignored auto-pause (covered)
-  $idle = InFit @(0x5FFD,0x7565,0x81EA,0x52A8,0x6682,0x505C,0xFF08,0x6CA1,0x4EBA)          # ignored auto-pause (idle) - harmless
-  $hidden = InFit @(0x76EE,0x6807,0x7A97,0x53E3,0x770B,0x4E0D,0x89C1)                       # target window not visible
-  $static = @($lines | Where-Object { $_.Contains((MT-Tag @(0x9759,0x6001,0x80CC,0x666F))) }).Count   # static background (anywhere)
-  $recover = @($lines | Where-Object { $_.Contains((MT-Tag @(0x81EA,0x52A8,0x6062,0x590D,0xFF08))) }).Count   # auto recovery (rebuild)
-  $replaced = @($lines | Where-Object { $_.Contains((MT-Tag @(0x5F85,0x547D,0x64AD,0x653E,0x5668,0x6362,0x65B0))) }).Count   # standby player replaced
   $badTarget = @($fit | Where-Object { -not $_.ok }).Count
-  if ($static) { $status = 'INVALID'; $notes += 'static background was used' }
-  if ($covered) { $status = 'INVALID'; $notes += 'Notepad was covered during the fit window' }
-  if ($hidden) { $status = 'INVALID'; $notes += 'target window hidden / minimized during the fit window' }
   if ($badTarget) { $status = 'INVALID'; $notes += "Notepad window gone / hidden / resized in $badTarget sample(s)" }
-  if ($idle) { $notes += 'idle auto-pause ignored (fine)' }
   if ($recover -and $status -eq 'OK') { $status = 'REBUILT'; $notes += "player rebuilt $recover time(s): keep as evidence, rerun this group for the slope comparison" }
 
   # sampling coverage
@@ -229,7 +277,7 @@ function MemTest($Group, $Seconds = 300, $Warmup = 60) {
   if ($xs.Count) { $first = $xs[0]; $last = $xs[-1]; $p0 = $ps[0]; $p1 = $ps[-1] }
   $line = '{0} [{1}] fit {2}-{3} s, n={4}: private {5} -> {6} MiB ({7} MiB/min); gpu mem {8}; laps {9}; replaced {10}; rebuilt {11}' -f
     $tag, $status, (MT-F $first), (MT-F $last), $xs.Count, (MT-F $p0), (MT-F $p1), (MT-F (MT-Slope $xs $ps)), $gpuNote,
-    $(if ($beats.Count) { $beats[-1].laps } else { 'NA' }), $replaced, $recover
+    $(if ($lastLaps -ne $null) { $lastLaps } else { 'NA' }), $replaced, $recover
   New-Item -ItemType Directory -Force $MT_Out | Out-Null
   Add-Content (Join-Path $MT_Out 'summary.txt') $line -Encoding UTF8
   foreach ($n in $notes) { Add-Content (Join-Path $MT_Out 'summary.txt') ('    ' + $n) -Encoding UTF8 }

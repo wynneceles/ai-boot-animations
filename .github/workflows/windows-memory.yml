@@ -48,6 +48,29 @@ jobs:
           $MT_Interactive = $false
           iex (Get-Content -Raw .github\memtest\memtest.ps1)
           if ($MT_Exe -ne "$root\build\GPTBootAnimation.exe") { throw "root override did not apply: $MT_Exe" }
+          # 判读逻辑单测（合成日志，拟合窗 25-80 秒）
+          $t0 = [datetime]'2026-01-01'
+          function L($sec, $msg) { $t0.AddSeconds($sec).ToString('yyyy-MM-dd HH:mm:ss.fff') + ' ' + $msg }
+          function Beats($from, $to) { $n = 1; for ($s = $from; $s -le $to; $s += 15) { L $s ($MT_T.beat + ' ' + $MT_T.lap + ' ' + ($n++) + ' x') } }
+          $cases = @(
+            @('baseline', $true, @(Beats 15 95)),
+            @('covered in warm-up, never cleared', $false, @(@(L 10 ('t ' + $MT_T.covIn)) + @(Beats 15 95))),
+            @('covered in warm-up, cleared before fit', $true, @((L 10 ('t ' + $MT_T.covIn)), (L 20 ('t ' + $MT_T.covOut)) + @(Beats 15 95))),
+            @('covered after fit end', $true, @(@(Beats 15 95) + (L 85 ('t ' + $MT_T.covIn)))),
+            @('hidden inside fit', $false, @(@(Beats 15 95) + (L 40 $MT_T.hidIn) + (L 45 $MT_T.hidOut))),
+            @('heartbeats start late', $false, @(Beats 60 95)),
+            @('gap inside fit masked by later beats', $false, @(@(Beats 15 45) + @(Beats 95 110))),
+            @('loop stalled', $false, @((L 15 ($MT_T.beat + ' ' + $MT_T.lap + ' 1 x')), (L 30 ($MT_T.beat + ' ' + $MT_T.lap + ' 2 x')), (L 45 ($MT_T.beat + ' ' + $MT_T.lap + ' 2 x')), (L 60 ($MT_T.beat + ' ' + $MT_T.lap + ' 3 x')), (L 75 ($MT_T.beat + ' ' + $MT_T.lap + ' 4 x')), (L 90 ($MT_T.beat + ' ' + $MT_T.lap + ' 5 x')))),
+            @('static background', $false, @(@(Beats 15 95) + (L 5 $MT_T.static)))
+          )
+          $fail = 0
+          foreach ($c in $cases) {
+            $j = MT-Judge ([string[]]$c[2]) $t0 25 80
+            $ok = ($j.bad.Count -eq 0)
+            Write-Host ('{0,-45} expect {1,-5} got {2,-5} {3}' -f $c[0], $c[1], $ok, ($j.bad -join ' | '))
+            if ($ok -ne $c[1]) { $fail++ }
+          }
+          if ($fail) { throw "$fail judge case(s) wrong" }
           foreach ($g in @('A', 'B', 'C', 'D')) { MemTest $g 60 20 }
           $sum = @(Get-Content "$MT_Out\summary.txt" -Encoding UTF8)
           $heads = @($sum | Where-Object { $_ -match '^[ABCD]-\d+ \[' })
