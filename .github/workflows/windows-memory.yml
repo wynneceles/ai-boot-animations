@@ -15,7 +15,7 @@ permissions:
 jobs:
   test:
     runs-on: windows-latest
-    timeout-minutes: 50
+    timeout-minutes: 75
     defaults:
       run:
         shell: powershell
@@ -165,6 +165,32 @@ jobs:
           if (@($sum | Where-Object { $_ -match 'FAIL' }).Count) { throw "verify.ps1 reported FAIL" }
           foreach ($k in @('handoff \[OK\]', 'cycles \[OK\]', 'stall-new private', 'giveup \[OK\]')) { if (-not ($sum | Where-Object { $_ -match $k })) { throw "missing summary line: $k" } }
           if (@(Get-Process GPTBootAnimation -ErrorAction SilentlyContinue | Where-Object { -not $_.HasExited }).Count) { throw "verify left the app running" }
+      - name: 第二轮验证脚本自检（verify2.ps1：旧版 8f4b548 另编一份，新旧版重建风暴、默认阈值开关、没人锁屏必须判 INVALID）
+        run: |
+          function T([int[]]$c) { [string]::Concat([char[]]$c) }
+          $old = '8f4b548b4643d0f2d0b3fefff4790b79fde27704'
+          git fetch -q --depth 1 origin $old
+          if ($LASTEXITCODE) { throw "could not fetch the old commit" }
+          Copy-Item codex\windows "$pwd\oldtree" -Recurse
+          git --work-tree="$pwd\oldsrc" checkout $old -- codex/windows/src/GPTBootAnimation.cs
+          if ($LASTEXITCODE) { throw "could not check out the old source" }
+          git reset -q -- codex/windows/src/GPTBootAnimation.cs
+          Copy-Item "$pwd\oldsrc\codex\windows\src\GPTBootAnimation.cs" "$pwd\oldtree\src\GPTBootAnimation.cs" -Force
+          powershell -ExecutionPolicy Bypass -File oldtree\build.ps1 -Out "$pwd\oldbuild"
+          if ($LASTEXITCODE) { throw "old build failed" }
+          $VT_Root = "$pwd"
+          $VT_Old = "$pwd\oldbuild\GPTBootAnimation.exe"
+          iex (Get-Content -Raw .github\memtest\verify2.ps1)
+          VT-Storm 3
+          VT-Cycles 2 40
+          VT-Lock 30
+          $sum = @(Get-Content "$VT_Out\summary.txt" -Encoding UTF8)
+          $sum | ForEach-Object { Write-Host $_ }
+          foreach ($k in @('^storm-old \[DATA\]', '^storm-new \[DATA\]', '^cycles \[DATA\]', '^lock \[INVALID\]')) { if (-not ($sum | Where-Object { $_ -match $k })) { throw "missing summary line: $k" } }
+          $mark = T @(0x91CD,0x5EFA,0x524D,0x79C1,0x6709)
+          if (@(Get-Content "$VT_Out\storm-old-log.txt" -Encoding UTF8 | Where-Object { $_.Contains($mark) }).Count) { throw "storm-old ran the new build" }
+          if (-not @(Get-Content "$VT_Out\storm-new-log.txt" -Encoding UTF8 | Where-Object { $_.Contains($mark) }).Count) { throw "storm-new did not run the new build" }
+          if (@(Get-Process GPTBootAnimation -ErrorAction SilentlyContinue | Where-Object { -not $_.HasExited }).Count) { throw "verify2 left the app running" }
       - name: 真机测试脚本自检（memtest.ps1，每组预热 20 秒 + 采样 60 秒；最后一组中途最小化，必须判 INVALID）
         run: |
           $root = "$pwd\mt"
