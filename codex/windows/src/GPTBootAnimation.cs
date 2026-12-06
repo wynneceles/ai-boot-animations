@@ -595,7 +595,8 @@ namespace GPTBootAnimation
     /// 检查和记下这一次在同一步里做（调用时还拿着单实例锁，不会有别的实例同时写）。文件读写出错就不重启，免得限流失效
     public static class RestartBudget
     {
-        static string FilePath { get { return Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "GPTBootAnimation", "restarts.txt"); } }
+        public static string Override;   // --restart-file：测试时记到别处，不碰常驻程序的记录
+        static string FilePath { get { return Override ?? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "GPTBootAnimation", "restarts.txt"); } }
 
         public static bool TryReserve(out string why)
         {
@@ -2200,6 +2201,7 @@ namespace GPTBootAnimation
             Dev.IdleMarginMB = (int)ArgD("--idle-margin", Dev.IdleMarginMB);
             Dev.IdleCapMB = (int)ArgD("--idle-cap", Dev.IdleCapMB);
             Dev.RestartMinGapSec = ArgD("--restart-min-gap", Dev.RestartMinGapSec);
+            if (Arg("--restart-file") != null) RestartBudget.Override = Arg("--restart-file");
             RenderCapability.TierChanged += delegate { Log.W("显卡渲染等级变了：现在 " + (RenderCapability.Tier >> 16) + "，" + Perf.Mem()); };
             var om = Arg("--overlay-mode");
             if (om == "perpixel" || om == "hosted" || om == "opaque") Dev.OverlayMode = om;

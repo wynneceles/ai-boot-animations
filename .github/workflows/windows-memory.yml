@@ -149,6 +149,20 @@ jobs:
           Get-Process notepad -ErrorAction SilentlyContinue | Stop-Process -Force
           if (-not (Has $log (T @(0x81EA,0x6108,0x90FD,0x6CA1,0x7A33,0x4F4F)))) { throw "did not give up after repeated stalls" }
           if (-not (Has $log (T @(0x9759,0x6001,0x80CC,0x666F,0xFF1A,0x505C,0x5728,0x5F00,0x5C4F,0x6700,0x540E,0x4E00,0x5E27)))) { throw "did not fall back to the still frame" }
+      - name: 真机验证脚本自检（verify.ps1：交接、开关几次、强制卡顿、放弃重建）
+        run: |
+          $VT_Root = "$pwd"
+          $VT_Old = "$pwd\no-old-build.exe"
+          iex (Get-Content -Raw .github\memtest\verify.ps1)
+          VT-Handoff
+          VT-Cycles 2
+          VT-Stall 60
+          VT-GiveUp
+          $sum = @(Get-Content "$VT_Out\summary.txt" -Encoding UTF8)
+          $sum | ForEach-Object { Write-Host $_ }
+          if (@($sum | Where-Object { $_ -match 'FAIL' }).Count) { throw "verify.ps1 reported FAIL" }
+          foreach ($k in @('handoff \[OK\]', 'cycles \[OK\]', 'stall-new private', 'giveup \[OK\]')) { if (-not ($sum | Where-Object { $_ -match $k })) { throw "missing summary line: $k" } }
+          if (@(Get-Process GPTBootAnimation -ErrorAction SilentlyContinue).Count) { throw "verify left the app running" }
       - name: 真机测试脚本自检（memtest.ps1，每组预热 20 秒 + 采样 60 秒；最后一组中途最小化，必须判 INVALID）
         run: |
           $root = "$pwd\mt"
