@@ -34,51 +34,72 @@ jobs:
           Install-WindowsFeature Server-Media-Foundation | Format-List
       - name: 编译
         run: powershell -ExecutionPolicy Bypass -File codex\windows\build.ps1 -Out "$pwd\build"
-      - name: 常驻自重启交接（收工后空闲内存偏高 → 新进程接手 → 旧进程退出；交接期间新开的目标照常放）
+      - name: 常驻自重启交接（收工后空闲内存偏高 → 新进程启动完回话 → 旧进程退出）及失败回滚
         run: |
           function T([int[]]$c) { [string]::Concat([char[]]$c) }
-          function Has($log, $tag) { [bool](Get-Content $log -Encoding UTF8 -ErrorAction SilentlyContinue | Where-Object { $_.Contains($tag) }) }
-          function Count($log, $tag) { @(Get-Content $log -Encoding UTF8 -ErrorAction SilentlyContinue | Where-Object { $_.Contains($tag) }).Count }
+          function Lines($log) { @(Get-Content $log -Encoding UTF8 -ErrorAction SilentlyContinue) }
+          function Count($log, $tag) { @(Lines $log | Where-Object { $_.Contains($tag) }).Count }
+          function WaitFor($what, $sec, $cond) { $d = (Get-Date).AddSeconds($sec); while (-not (& $cond)) { if ((Get-Date) -gt $d) { throw "timeout: $what" }; Start-Sleep -Milliseconds 500 } }
           $exe = "$pwd\build\GPTBootAnimation.exe"
-          Remove-Item "$env:LOCALAPPDATA\GPTBootAnimation\restarts.txt" -ErrorAction SilentlyContinue
-          $log = "$pwd\resident-test.log"
-          $title = 'resident-target.txt'
-          Set-Content "$pwd\$title" '' -Encoding ASCII
-          $np = Start-Process notepad "`"$pwd\$title`"" -PassThru
-          Start-Sleep 3
-          $a = "--resident-test --target-title $title --fresh-config --no-auto-pause --log-file `"$log`" --idle-check 2 --idle-settle 3 --idle-margin -100000 --idle-cap 1 --restart-min-gap 0 --heartbeat 5"
-          $p1 = Start-Process $exe -ArgumentList $a -PassThru
-          Start-Sleep 25
-          if ($p1.HasExited) { Get-Content $log; throw "resident exited early ($($p1.ExitCode))" }
-          if (-not (Has $log (T @(0x5F00,0x59CB,0x64AD,0x653E,0x5F00,0x5C4F,0x52A8,0x753B)))) { Get-Content $log; throw "resident did not play on the target" }
-          # 第二次打开 = 单实例：应该马上退出，不影响正在跑的那个
-          $dup = Start-Process $exe -ArgumentList $a -PassThru
-          if (-not $dup.WaitForExit(8000)) { $dup.Kill(); throw "second instance did not exit" }
-          if ($p1.HasExited) { throw "second instance killed the resident" }
-          # 关掉目标窗口 → 收工 → 空闲 → 自重启
-          $np | Stop-Process -Force
-          Get-Process notepad -ErrorAction SilentlyContinue | Where-Object { $_.MainWindowTitle -like "*$title*" } | Stop-Process -Force
-          $deadline = (Get-Date).AddSeconds(60)
-          while (-not $p1.HasExited -and (Get-Date) -lt $deadline) { Start-Sleep 1 }
-          Get-Content $log -Encoding UTF8 | Select-Object -Last 40
-          if (-not $p1.HasExited) { throw "old resident did not hand off within 60 s" }
-          foreach ($k in @((T @(0x64AD,0x653E,0x7ED3,0x675F,0xFF0C)), (T @(0x6536,0x5DE5,0x540E,0x7A7A,0x95F2)), (T @(0x7A7A,0x95F2,0x5185,0x5B58,0x57FA,0x7EBF)), (T @(0x91CD,0x542F,0x81EA,0x5DF1,0xFF08,0x4EA4,0x63A5)), (T @(0x91CD,0x542F,0x63A5,0x624B,0x6210,0x529F)), (T @(0x6210,0x529F,0xFF0C,0x65E7,0x8FDB,0x7A0B,0x9000,0x51FA)))) { if (-not (Has $log $k)) { throw "missing log line: $k" } }
-          if ((Has $log (T @(0x4EA4,0x63A5,0x5931,0x8D25))) -or (Has $log (T @(0x91CD,0x542F,0x63A5,0x624B,0x5931,0x8D25)))) { throw "handoff reported a failure" }
+          $common = "--resident-test --fresh-config --no-auto-pause --idle-check 2 --idle-settle 3 --idle-margin -100000 --idle-cap 1 --restart-min-gap 0 --heartbeat 5"
+          function Scenario($name, $extra) {
+            Get-Process GPTBootAnimation -ErrorAction SilentlyContinue | Stop-Process -Force
+            Remove-Item "$env:LOCALAPPDATA\GPTBootAnimation\restarts.txt" -ErrorAction SilentlyContinue
+            $title = "$name-target.txt"; $log = "$pwd\$name.log"
+            Set-Content "$pwd\$title" '' -Encoding ASCII
+            $p = Start-Process $exe -PassThru -ArgumentList "$common --target-title $title --log-file `"$log`" $extra"
+            WaitFor "$name resident start" 20 { (Count $log ' --resident-test') -ge 1 }
+            Start-Sleep 3                                   # 常驻就绪之后才打开目标：开机时已经开着的目标按设计不补播
+            $np = Start-Process notepad "`"$pwd\$title`"" -PassThru
+            WaitFor "$name intro on target" 30 { (Count $log 开始播放开屏动画) -ge 1 }
+            Start-Sleep 32                                  # 开屏约 23 秒，再让循环至少放完一圈，收工后才算健康、能定基线
+            if ($p.HasExited) { Lines $log; throw "$name resident exited early" }
+            $np | Stop-Process -Force
+            Get-Process notepad -ErrorAction SilentlyContinue | Where-Object { $_.MainWindowTitle -like "*$title*" } | Stop-Process -Force
+            return @{ p = $p; log = $log; title = $title }
+          }
+
+          # 1) 正常交接
+          $s = Scenario 'handoff' ''
+          WaitFor 'old resident hands off' 60 { $s.p.HasExited }
+          Lines $s.log | Select-Object -Last 30
+          foreach ($k in @(播放结束，, 收工后空闲, 空闲内存基线, 重启自己（交接, 重启接手成功, 成功，旧进程退出)) { if ((Count $s.log $k) -lt 1) { throw "missing log line: $k" } }
+          if ((Count $s.log 失败：) -or (Count $s.log 重启接手失败)) { throw "handoff reported a failure" }
           $procs = @(Get-Process GPTBootAnimation -ErrorAction SilentlyContinue)
           if ($procs.Count -ne 1) { throw "expected exactly 1 resident after handoff, got $($procs.Count)" }
           $p2 = $procs[0]
-          if ($p2.Id -eq $p1.Id) { throw "same pid after restart" }
-          # 新进程接着当常驻：目标重新打开要照常放开屏
-          $before = Count $log (T @(0x68C0,0x6D4B,0x5230))
-          $np2 = Start-Process notepad "`"$pwd\$title`"" -PassThru
-          Start-Sleep 15
-          $after = Count $log (T @(0x68C0,0x6D4B,0x5230))
-          if ($after -le $before) { Get-Content $log -Encoding UTF8 | Select-Object -Last 20; throw "new resident did not pick up the reopened target" }
-          if ($p2.HasExited) { throw "new resident exited" }
-          Stop-Process -Id $p2.Id -Force
+          if ($p2.Id -eq $s.p.Id) { throw "same pid after restart" }
+          $intros = Count $s.log 开始播放开屏动画
+          $np2 = Start-Process notepad "`"$pwd\$($s.title)`"" -PassThru
+          WaitFor 'new resident plays the reopened target' 30 { (Count $s.log 开始播放开屏动画) -gt $intros }
+          # 第二次打开 = 单实例：马上退出、新常驻不受影响
+          $dup = Start-Process $exe -PassThru -ArgumentList "$common --target-title $($s.title) --log-file `"$($s.log)`""
+          if (-not $dup.WaitForExit(8000)) { $dup.Kill(); throw "second instance did not exit" }
+          Start-Sleep 1
+          if ($p2.HasExited) { throw "second instance killed the new resident" }
+          Write-Host "handoff OK: $($s.p.Id) -> $($p2.Id)"
           Get-Process notepad -ErrorAction SilentlyContinue | Stop-Process -Force
-          Start-Sleep 2
-          Write-Host "resident handoff OK: $($p1.Id) -> $($p2.Id)"
+
+          # 2) 新进程拿到锁但不回话：旧进程 15 秒后结束它、拿回锁继续常驻；连续几次后被次数限制挡住
+          $s = Scenario 'noack' '--handoff-test-noack'
+          WaitFor 'noack rollback' 90 { (Count $s.log 单实例锁已拿回) -ge 1 }
+          if ($s.p.HasExited) { Lines $s.log | Select-Object -Last 30; throw "old resident quit although the new one never answered" }
+          if ((Count $s.log 没启动完) -lt 1) { throw "no timeout reason logged" }
+          WaitFor 'noack budget stop' 120 { (Count $s.log 这次先不重启) -ge 1 }
+          Start-Sleep 3
+          $procs = @(Get-Process GPTBootAnimation -ErrorAction SilentlyContinue)
+          Lines $s.log | Select-Object -Last 20
+          if ($procs.Count -ne 1 -or $procs[0].Id -ne $s.p.Id) { throw "after noack rollbacks expected only the old resident, got $($procs.Id -join ',')" }
+          Write-Host "noack rollback OK"
+
+          # 3) 新进程一启动就退出：旧进程马上回滚
+          $s = Scenario 'earlyexit' '--handoff-test-exit'
+          WaitFor 'early-exit rollback' 60 { (Count $s.log 单实例锁已拿回) -ge 1 }
+          if ($s.p.HasExited) { throw "old resident quit after the new one exited" }
+          if ((Count $s.log 没启动完就退出了) -lt 1) { Lines $s.log | Select-Object -Last 20; throw "early exit not detected" }
+          Write-Host "early-exit rollback OK"
+          Get-Process GPTBootAnimation -ErrorAction SilentlyContinue | Stop-Process -Force
+          Get-Process notepad -ErrorAction SilentlyContinue | Stop-Process -Force
       - name: 反复卡住后放弃重建、停在开屏最后一帧（--stall-test 4 --rebuild-give-up 3）
         run: |
           function T([int[]]$c) { [string]::Concat([char[]]$c) }
