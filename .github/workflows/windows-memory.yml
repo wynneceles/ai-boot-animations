@@ -1,0 +1,76 @@
+# 循环背景内存测试：GPT Windows 版对着记事本放循环背景几分钟，每 20 秒记一次内存，
+# 对比「后台换播放器后主动回收内存」开 / 关、换播放器快 / 慢 / 不换，看内存还涨不涨
+name: windows-memory-test
+on:
+  push:
+    branches: [fix/windows-memory]
+    paths: ['codex/windows/**', '.github/workflows/windows-memory.yml']
+  workflow_dispatch:
+    inputs:
+      seconds:
+        description: 每种情况跑多少秒
+        default: '240'
+permissions:
+  contents: read
+jobs:
+  test:
+    runs-on: windows-latest
+    timeout-minutes: 50
+    defaults:
+      run:
+        shell: powershell
+    steps:
+      - uses: actions/checkout@v4
+      - name: 视频转 H.264
+        run: |
+          choco install ffmpeg -y --no-progress | Out-Null
+          $env:Path += ";C:\ProgramData\chocolatey\bin"
+          ffmpeg -v error -y -i codex\assets\intro.mp4 -c:v libx264 -preset veryfast -crf 23 -pix_fmt yuv420p -c:a copy codex\windows\assets\intro.mp4
+          ffmpeg -v error -y -i codex\assets\loop.mp4 -c:v libx264 -preset veryfast -crf 23 -pix_fmt yuv420p -an codex\windows\assets\loop.mp4
+          ffmpeg -v error -y -stream_loop 1 -i codex\assets\loop.mp4 -c:v libx264 -preset veryfast -crf 23 -pix_fmt yuv420p -an codex\windows\assets\loop-x2.mp4
+      - name: 媒体组件（服务器版 Windows 默认没装）
+        continue-on-error: true
+        run: |
+          Install-WindowsFeature Server-Media-Foundation | Format-List
+      - name: 编译
+        run: powershell -ExecutionPolicy Bypass -File codex\windows\build.ps1 -Out "$pwd\build"
+      - name: 内存对比
+        run: |
+          $secs = [int]'${{ github.event.inputs.seconds }}'
+          if ($secs -lt 60) { $secs = 240 }
+          # name, extra args
+          $cases = @(
+            @('r10-off', ' --no-reclaim'),
+            @('r10-on',  ''),
+            @('r2-off',  ' --recycle-every 2 --no-reclaim'),
+            @('r2-on',   ' --recycle-every 2'),
+            @('r0',      ' --recycle-every 0')
+          )
+          $sum = @()
+          foreach ($c in $cases) {
+            $np = Start-Process notepad -WindowStyle Maximized -PassThru
+            Start-Sleep 3
+            $app = Start-Process build\GPTBootAnimation.exe -PassThru -ArgumentList ("--target-title Notepad --play loop --exit-after " + ($secs + 20) + $c[1])
+            $rows = @()
+            for ($t = 20; $t -le $secs; $t += 20) {
+              Start-Sleep 20
+              $app.Refresh()
+              if ($app.HasExited) { $rows += "t=$t exited"; break }
+              $rows += ('t={0,3}s  private {1,5}MB  working {2,5}MB  handles {3}' -f $t, [int]($app.PrivateMemorySize64 / 1MB), [int]($app.WorkingSet64 / 1MB), $app.HandleCount)
+            }
+            $app | Wait-Process -Timeout 60 -ErrorAction SilentlyContinue; $app | Stop-Process -Force -ErrorAction SilentlyContinue
+            Stop-Process $np -Force -ErrorAction SilentlyContinue
+            Write-Host "===== $($c[0])"
+            $rows | ForEach-Object { Write-Host $_ }
+            $first = $rows | Where-Object { $_ -match 'private +(\d+)' } | Select-Object -First 2 | Select-Object -Last 1
+            $last = $rows | Where-Object { $_ -match 'private +(\d+)' } | Select-Object -Last 1
+            $f = [int]([regex]::Match($first, 'private +(\d+)').Groups[1].Value)
+            $l = [int]([regex]::Match($last, 'private +(\d+)').Groups[1].Value)
+            $sum += ('{0,-8} private at 40s {1,5}MB -> end {2,5}MB  (growth {3,5}MB)' -f $c[0], $f, $l, ($l - $f))
+          }
+          Write-Host "===== SUMMARY"
+          $sum | ForEach-Object { Write-Host $_ }
+      - name: 日志
+        if: always()
+        run: |
+          Get-Content "$env:LOCALAPPDATA\GPTBootAnimation\log.txt" -ErrorAction SilentlyContinue | Select-Object -Last 120

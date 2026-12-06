@@ -533,6 +533,7 @@ namespace GPTBootAnimation
         public static int RecycleEvery = 10;    // --recycle-every 圈：每放这么多圈，把后台待命的播放器换成新的（0 = 不换）
         public static double HeartbeatSec = 600; // --heartbeat 秒：循环背景每隔多久往日志里报一次平安
         public static double PerfSec = 0;       // --perf-log 秒：每隔这么久往日志里记一次 CPU / 内存（测性能用）
+        public static bool Reclaim = true;      // --no-reclaim：关掉播放器后不主动回收内存（只为对比测试）
         // --overlay-mode：浮层怎么做。hosted = 系统分层外壳窗口 + 里面嵌 WPF 画面（默认）；
         // perpixel = 老的 WPF 逐像素透明窗口（只为对比性能）；opaque = 完全不透明（只为测性能下限，画面不对）
         public static string OverlayMode = "hosted";
@@ -562,6 +563,23 @@ namespace GPTBootAnimation
                 }
             }
             catch (Exception ex) { return "性能采样失败：" + ex.Message; }
+        }
+    }
+
+    /// 关掉的视频播放器，解码用的大块内存要等 .NET 回收垃圾时才真正还给系统。
+    /// 本程序平时新建的小对象很少，垃圾回收难得跑一次，后台每隔几圈换一次播放器，旧的就一个个攒着，内存越开越大。
+    /// 所以每关掉播放器，过 1.5 秒在后台线程回收一次（连着关好几个只回收一次），不卡画面
+    public static class Reclaim
+    {
+        static Timer timer;
+        public static void Soon()
+        {
+            if (!Dev.Reclaim) return;
+            if (timer == null) timer = new Timer(delegate
+            {
+                try { GC.Collect(); GC.WaitForPendingFinalizers(); GC.Collect(); } catch { }
+            }, null, Timeout.Infinite, Timeout.Infinite);
+            timer.Change(1500, Timeout.Infinite);
         }
     }
 
@@ -1077,8 +1095,9 @@ namespace GPTBootAnimation
             if (m == null) return;
             m.MediaEnded -= OnLoopEnded;
             m.MediaFailed -= OnLoopFailed;
-            try { m.Stop(); m.Close(); } catch { }
+            try { m.Stop(); m.Close(); m.Source = null; } catch { }
             grid.Children.Remove(m);
+            Reclaim.Soon();
         }
 
         /// 两个播放器轮流放循环段：一个放完，另一个已经停在第一帧，马上接上
@@ -2052,6 +2071,7 @@ namespace GPTBootAnimation
             Dev.StandbyFailEvery = (int)ArgD("--standby-fail-test", Dev.StandbyFailEvery);
             Dev.HeartbeatSec = ArgD("--heartbeat", Dev.HeartbeatSec);
             Dev.PerfSec = ArgD("--perf-log", Dev.PerfSec);
+            if (Has("--no-reclaim")) Dev.Reclaim = false;
             var om = Arg("--overlay-mode");
             if (om == "perpixel" || om == "hosted" || om == "opaque") Dev.OverlayMode = om;
             Log.W("启动 " + string.Join(" ", args) + "  程序目录 " + AppDomain.CurrentDomain.BaseDirectory + "  缩放模式 " + Program.DpiMode
