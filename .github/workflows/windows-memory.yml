@@ -183,6 +183,8 @@ jobs:
           iex (Get-Content -Raw .github\memtest\verify2.ps1)
           VT-Storm 3
           VT-Cycles 2 80
+          # same flow, forced self-restart (repo path has no spaces, so the child's --log-file comes back without quotes)
+          VT-Cycles 2 80 '--idle-check 2 --idle-settle 5 --idle-margin -100000 --idle-cap 1 --restart-min-gap 0'
           VT-Lock 30
           $sum = @(Get-Content "$VT_Out\summary.txt" -Encoding UTF8)
           $sum | ForEach-Object { Write-Host $_ }
@@ -192,9 +194,13 @@ jobs:
             if ($l[0] -match 'loop never started|no normal test end|ended after|only \d+ rebuilds|exit code [^0]') { throw "$n did not run as designed: $($l[0])" }
             if ($l[0] -notmatch 'raw: \d+ \d+ \d+') { throw "$n has no raw memory curve" }
           }
-          if (-not ($sum | Where-Object { $_ -match '^cycles \[DATA\]' })) { throw "cycles not DATA" }
+          $cyc = @($sum | Where-Object { $_ -match '^cycles \[' })
+          if ($cyc.Count -ne 2 -or @($cyc | Where-Object { $_ -notmatch '^cycles \[DATA\]' }).Count) { throw "cycles not DATA" }
+          if ($cyc[1] -notmatch 'self-restarts [1-9]' -or $cyc[1] -notmatch 'final pid \d+') { throw "forced run did not self-restart: $($cyc[1])" }
           $rows = @($sum | Where-Object { $_ -match '^  c\d+: ' })
-          if ($rows.Count -ne 2) { throw "expected 2 cycle rows" }
+          if ($rows.Count -ne 4) { throw "expected 4 cycle rows" }
+          if (@($rows[2..3] | Where-Object { $_ -match 'self-restart \S+ \(pid \d+ -> \d+, finished\)' }).Count -lt 1) { throw "forced run rows show no finished handoff" }
+          if (@($rows | Where-Object { $_ -match 'NOT finished|more than one' }).Count) { throw "a handoff did not finish cleanly" }
           foreach ($r in $rows) { if ($r -notmatch '^  c\d+: end \d+, idle\+20s \d+, idle end \d+, laps [1-9]' -or $r -match '\[') { throw "cycle row incomplete: $r" } }
           if (-not ($sum | Where-Object { $_ -match '^lock \[INVALID\]' })) { throw "lock without anyone locking must be INVALID" }
           $mark = T @(0x91CD,0x5EFA,0x524D,0x79C1,0x6709)

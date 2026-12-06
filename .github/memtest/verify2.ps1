@@ -43,8 +43,10 @@ function VT-Parse($lines) {
 function VT-Has($recs, $tag) { @($recs | Where-Object { $_.L.Contains($tag) }).Count -gt 0 }
 
 function VT-Procs { @(Get-CimInstance Win32_Process -Filter "Name='GPTBootAnimation.exe'" -ErrorAction Stop) }
-function VT-LogArg($log) { "--log-file `"$log`"" }
-function VT-Ours($log) { @(VT-Procs | Where-Object { $_.CommandLine -and $_.CommandLine.Contains((VT-LogArg $log)) }) }
+# the child of a self-restart gets the arguments rebuilt by the app, which drops the quotes around a path without spaces:
+# accept --log-file <path> with or without quotes, followed by a space or the end
+function VT-LogMatch($cmd, $log) { if (-not $cmd) { return $false }; return [regex]::IsMatch($cmd, '(^|\s)--log-file\s+"?' + [regex]::Escape($log) + '"?(\s|$)', 'IgnoreCase') }
+function VT-Ours($log) { @(VT-Procs | Where-Object { VT-LogMatch $_.CommandLine $log }) }
 function VT-Num($v) { if ($v -eq $null -or "$v" -eq '') { 'NA' } else { $v } }
 
 # processes started by this script: PID + start time + exact path (+ exact --log-file for test builds)
@@ -62,7 +64,7 @@ function VT-Live($t) {
   try { if (-not $t.Path -or $p.Path -ne $t.Path) { return $null } } catch { return $null }
   if ($t.Log) {
     $c = Get-CimInstance Win32_Process -Filter "ProcessId=$($t.Id)" -ErrorAction SilentlyContinue
-    if (-not $c -or -not $c.CommandLine -or -not $c.CommandLine.Contains((VT-LogArg $t.Log))) { return $null }
+    if (-not $c -or -not (VT-LogMatch $c.CommandLine $t.Log)) { return $null }
   }
   return $p
 }
@@ -176,13 +178,13 @@ function VT-Running1($id) { $p = Get-Process -Id $id -ErrorAction SilentlyContin
 #    one real loop lap (heartbeat every 5 s) before closing at 40 s, wait for the show end, then stay idle. The idle-end
 #    value is read from the one test process running at that moment, with its PID and start time.
 #    A self-restart is allowed and is checked handoff by handoff.
-function VT-Cycles($n = 10, $idle = 90) {
+function VT-Cycles($n = 10, $idle = 90, $extra = '') {
   if (-not (VT-Check)) { return }
   $run = VT-NewRun 'cycles'; $log = Join-Path $run 'log.txt'
   $title = 'AIBA-target-' + (Split-Path $run -Leaf)
   $rows = @(); $broken = @()
   try {
-    $null = VT-Start $VT_New "--resident-test --fresh-config --no-auto-pause --heartbeat 5 --perf-log 10 --target-title $title --log-file `"$log`" --restart-file `"$run\restarts.txt`"" $log
+    $null = VT-Start $VT_New "--resident-test --fresh-config --no-auto-pause --heartbeat 5 --perf-log 10 --target-title $title --log-file `"$log`" --restart-file `"$run\restarts.txt`" $extra" $log
     Start-Sleep 5
     for ($i = 1; $i -le $n; $i++) {
       $before = (VT-Lines $log).Count
@@ -254,7 +256,7 @@ function VT-Cycles($n = 10, $idle = 90) {
     $fp = if ($ours.Count -eq 1) { $ours[0].ProcessId } else { 'NA' }
     VT-Say ("cycles [{0}] folder {1}; {2}; final pid {3}; budget refusals at: {4}" -f $res, (Split-Path $run -Leaf), $rs, $fp, ($budget -join ' '))
     foreach ($r in $rows) { VT-Say $r }
-  } finally { VT-Cleanup }
+  } finally { foreach ($r in @(VT-Restarts (VT-Lines $log))) { VT-TrackId $r.New $VT_New $log }; VT-Cleanup }
 }
 
 # 3) optional, needs a person at the PC itself (not remote): while the loop plays, lock (Win+L) and sign back in, twice.
