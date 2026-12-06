@@ -269,23 +269,34 @@ jobs:
           Copy-Item windows\webview2\playback.html build-wv2\ -Force -ErrorAction SilentlyContinue
           Get-ChildItem build-wv2 | Format-Table Name, Length
           $log = "$env:LOCALAPPDATA\GPTBootAnimation\log.txt"
+          # 「循环首帧」「改用原来的 WPF」「运行中」
+          $wvFrame = [string]::Concat([char[]](0x5FAA,0x73AF,0x9996,0x5E27))
+          $fell = [string]::Concat([char[]](0x6539,0x7528,0x539F,0x6765,0x7684)) + ' WPF'
+          $beat = [string]::Concat([char[]](0x8FD0,0x884C,0x4E2D))
           foreach ($case in @('ok', 'noscene')) {
             if ($case -eq 'noscene') { Remove-Item build-wv2\scene.dll -Force }
             $before = @(Get-Content $log -Encoding UTF8 -ErrorAction SilentlyContinue).Count
             $np = Start-Process notepad -WindowStyle Maximized -PassThru
             Start-Sleep 3
-            $app = Start-Process build-wv2\GPTBootAnimation.exe -PassThru -ArgumentList "--target-title Notepad --play loop --exit-after 20 --overlay-mode webview2 --shot-at 12 --shot-dir `"$pwd\out\wv2-$case`""
-            $app | Wait-Process -Timeout 60 -ErrorAction SilentlyContinue; $app | Stop-Process -Force -ErrorAction SilentlyContinue
+            $app = Start-Process build-wv2\GPTBootAnimation.exe -PassThru -ArgumentList "--target-title Notepad --play loop --exit-after 24 --heartbeat 4 --overlay-mode webview2 --shot-at 14 --shot-dir `"$pwd\out\wv2-$case`""
+            $exited = $app.WaitForExit(70000)
+            if (-not $exited) { $app | Stop-Process -Force -ErrorAction SilentlyContinue }
             Stop-Process $np -Force -ErrorAction SilentlyContinue
             $new = @(@(Get-Content $log -Encoding UTF8 -ErrorAction SilentlyContinue) | Select-Object -Skip $before)
-            Write-Host "===== wv2 $case"
+            Write-Host "===== wv2 $case (exited by itself: $exited)"
             $new | ForEach-Object { Write-Host $_ }
-            # 「循环首帧」「改用原来的 WPF」
-            $wvFrame = [string]::Concat([char[]](0x5FAA,0x73AF,0x9996,0x5E27))
-            $fell = [string]::Concat([char[]](0x6539,0x7528,0x539F,0x6765,0x7684)) + ' WPF'
-            if ($case -eq 'ok' -and -not ($new | Where-Object { $_.Contains('WebView2') -and $_.Contains($wvFrame) })) { Write-Host "::warning::WebView2 loop did not report a first frame on the runner" }
-            if ($new | Where-Object { $_.Contains('WebView2 Runtime unavailable') }) { Write-Host "::warning::no WebView2 Runtime on the runner, skipped"; break }
-            if ($case -eq 'noscene' -and -not ($new | Where-Object { $_.Contains($fell) })) { throw "WebView2 without scene.dll did not fall back to WPF" }
+            if ($new | Where-Object { $_.Contains('WebView2 Runtime unavailable') }) { Write-Host "::warning::SKIPPED: no WebView2 Runtime on the runner"; break }
+            if (-not $exited) { throw "wv2 ${case}: app did not exit on its own" }
+            if ($case -eq 'ok') {
+              if (-not ($new | Where-Object { $_.Contains('WebView2') -and $_.Contains($wvFrame) })) { throw "wv2 ok: no WebView2 first frame" }
+              if ($new | Where-Object { $_.Contains($fell) }) { throw "wv2 ok: fell back to WPF although scene.dll is there" }
+            } else {
+              if (-not ($new | Where-Object { $_.Contains($fell) -and $_.Contains('DllNotFoundException') })) { throw "wv2 noscene: no fallback caused by missing scene.dll" }
+              $beats = @($new | Where-Object { $_.Contains($beat) })
+              if ($beats.Count -lt 2) { throw "wv2 noscene: WPF loop not running after fallback (no heartbeat)" }
+              $laps = [int]([regex]::Match($beats[-1].Substring($beats[-1].IndexOf($beat)), '\d+').Value)
+              if ($laps -lt 2) { throw "wv2 noscene: WPF loop not advancing (laps=$laps)" }
+            }
           }
       - name: 收集日志
         if: always()

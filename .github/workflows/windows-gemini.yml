@@ -211,6 +211,12 @@ jobs:
           $d = [Math]::Abs($bright['hosted'] - $bright['perpixel'])
           ("hosted vs perpixel brightness diff {0:N1}" -f $d) | Tee-Object -Append out\perf\summary.txt
           if ($d -gt 12) { throw "hosted overlay does not look like the per-pixel one (alpha not applied?)" }
+      - name: WebView2 实验版（PR #19）编译
+        run: |
+          $env:Path = "C:\mingw64\bin;" + $env:Path
+          powershell -ExecutionPolicy Bypass -File antigravity\windows\build.ps1 -WebView2 -Out "$pwd\build-wv2"
+          if ($LASTEXITCODE -ne 0) { throw "WebView2 build failed" }
+          if (-not (Test-Path build-wv2\AntigravityBootAnimation.exe) -or -not (Test-Path build-wv2\scene.dll) -or -not (Test-Path build-wv2\playback.html)) { throw "WebView2 build output incomplete" }
       - name: 收集日志
         if: always()
         run: |

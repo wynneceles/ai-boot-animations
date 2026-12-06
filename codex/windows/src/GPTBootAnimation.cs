@@ -2132,7 +2132,7 @@ namespace GPTBootAnimation
             {
                 var w = new WebView2Show(t, Config, withIntro, stopped);
                 // WebView2 起不来就改回原来的 WPF 播放器，这次和以后都用 WPF
-                w.FallBack = delegate(bool wi) { Dev.OverlayMode = "hosted"; Start(t, wi); };
+                w.FallBack = delegate(bool wi, bool sp) { Dev.OverlayMode = "hosted"; Start(t, wi); if (sp && show != null) show.StartPaused = true; };
                 s = w;
             }
             else

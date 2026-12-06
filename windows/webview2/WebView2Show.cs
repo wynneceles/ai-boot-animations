@@ -145,8 +145,8 @@ namespace AntigravityBootAnimation
 
         /// 切换显卡重启前是手动暂停：出了第一帧后恢复成手动暂停
         public bool StartPaused { get; set; }
-        /// WebView2 起不来（缺 scene.dll、运行时坏了等）时，交回原来的 WPF 播放器接着放；参数是这次是否带开屏
-        public Action<bool> FallBack;
+        /// WebView2 起不来（缺 scene.dll、运行时坏了等）时，交回原来的 WPF 播放器接着放；参数：这次是否带开屏、出帧后是否恢复手动暂停
+        public Action<bool, bool> FallBack;
 
         public bool Playing
         {
@@ -266,7 +266,7 @@ namespace AntigravityBootAnimation
                 var page = new Uri(Path.Combine(folder, "playback.html")).AbsoluteUri;
                 web.NavigationStarting += delegate(object s, CoreWebView2NavigationStartingEventArgs e)
                 {
-                    if (e.Uri != page)
+                    if (!IsPage(e.Uri))
                         e.Cancel = true;
                 };
                 web.NewWindowRequested += delegate(object s, CoreWebView2NewWindowRequestedEventArgs e)
@@ -330,7 +330,7 @@ namespace AntigravityBootAnimation
             if (closed || sender != web)
                 return;
             // 只收自己那个本地页面发来的字符串消息
-            if (e.Source != new Uri(Path.Combine(folder, "playback.html")).AbsoluteUri)
+            if (!IsPage(e.Source))
                 return;
             string msg;
             try
@@ -379,6 +379,20 @@ namespace AntigravityBootAnimation
                 break;
             }
         }
+        /// 是不是本程序目录里的 playback.html（按规范化后的地址比，路径里有空格、中文、% 也认得）
+        static bool IsPage(string uri)
+        {
+            try
+            {
+                var u = new Uri(uri);
+                return u.IsFile && String.Equals(Path.GetFullPath(u.LocalPath), Path.GetFullPath(Path.Combine(folder, "playback.html")),
+                                                 StringComparison.OrdinalIgnoreCase);
+            }
+            catch (Exception)
+            {
+                return false;
+            }
+        }
         static string Clip(string s) { return s.Length > 200 ? s.Substring(0, 200) + "…" : s; }
 
         void Recover(string reason)
@@ -395,13 +409,30 @@ namespace AntigravityBootAnimation
             dispatcher.BeginInvoke(new Action(delegate {
                 if (closed)
                     return;
-                if (!ending && FallBack != null && !everGotFrame && (fatal || failures + 1 > 2))
+                if (!everGotFrame && !ending)
                 {
-                    Log.W("WebView2 起不来（" + reason + "），改用原来的 WPF 播放器");
-                    var fb = FallBack;
-                    FallBack = null;
-                    Teardown();
-                    fb(startedWithIntro);
+                    // 还一帧都没放出来：致命错误立刻、普通错误第三次，交回 WPF；之前按原来的模式（带不带开屏）重试
+                    failures++;
+                    if (fatal || failures > 2)
+                    {
+                        var fb = FallBack;
+                        FallBack = null;
+                        if (fb != null)
+                            Log.W("WebView2 起不来（" + reason + "），改用原来的 WPF 播放器");
+                        bool sp = StartPaused;
+                        Teardown();
+                        if (fb != null)
+                            fb(startedWithIntro, sp);
+                        return;
+                    }
+                    RemoveCover();
+                    SafeRelease();
+                    intro = startedWithIntro;
+                    ClickThrough(!intro);
+                    gotFrame = false;
+                    deadline = time.ElapsedMilliseconds + 16000;
+                    recovering = false;
+                    Initialize();
                     return;
                 }
                 if (ending || ++failures > 2 || !config.LoopBackground)
@@ -410,7 +441,7 @@ namespace AntigravityBootAnimation
                     return;
                 }
                 RemoveCover();
-                Release();
+                SafeRelease();
                 intro = false;
                 ClickThrough(true);
                 gotFrame = false;
@@ -586,6 +617,22 @@ namespace AntigravityBootAnimation
                 scene = IntPtr.Zero;
             }
         }
+        /// 清理出错也不能卡住恢复 / 收尾流程
+        void SafeRelease()
+        {
+            try
+            {
+                Release();
+            }
+            catch (Exception ex)
+            {
+                Log.W("WebView2 清理出错：" + ex.Message);
+                ready = false;
+                web = null;
+                controller = null;
+                scene = IntPtr.Zero;
+            }
+        }
         void RemoveCover()
         {
             if (cover != null)
@@ -603,7 +650,7 @@ namespace AntigravityBootAnimation
             foreach (var h in hooks)
                 Native.UnhookWinEvent(h);
             RemoveCover();
-            Release();
+            SafeRelease();
             window.Close();
             window.Dispose();
             if (done != null)
