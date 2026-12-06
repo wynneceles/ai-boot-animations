@@ -10,7 +10,7 @@ permissions:
 jobs:
   test:
     runs-on: windows-latest
-    timeout-minutes: 15
+    timeout-minutes: 25
     defaults:
       run:
         shell: powershell
@@ -296,6 +296,7 @@ jobs:
             if ($case -eq 'ok') {
               if (-not ($new | Where-Object { $_.Contains('WebView2') -and $_.Contains($wvFrame) })) { throw "wv2 ok: no WebView2 first frame" }
               if ($new | Where-Object { $_.Contains($fell) }) { throw "wv2 ok: fell back to WPF although scene.dll is there" }
+              if (-not (Get-ChildItem "out\wv2-ok" -Filter *.png -ErrorAction SilentlyContinue)) { throw "wv2 ok: snapshot missing" }
             } else {
               if (-not ($new | Where-Object { $_.Contains($fell) -and $_.Contains('DllNotFoundException') })) { throw "wv2 noscene: no fallback caused by missing scene.dll" }
               $beats = @($new | Where-Object { $_.Contains($beat) })

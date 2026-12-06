@@ -607,8 +607,8 @@ namespace AntigravityBootAnimation
             using (var bmp = new Bitmap(b.Width, b.Height))
             {
                 using (var g = Graphics.FromImage(bmp))
-                    g.CopyFromScreen(b.Location, Point.Empty, b.Size,
-                                     CopyPixelOperation.SourceCopy | CopyPixelOperation.CaptureBlt);
+                    // CaptureBlt 不能跟 SourceCopy 合起来传给 CopyFromScreen（.NET Framework 会报枚举值无效），只用 SourceCopy
+                    g.CopyFromScreen(b.Location, Point.Empty, b.Size, CopyPixelOperation.SourceCopy);
                 bmp.Save(path, System.Drawing.Imaging.ImageFormat.Png);
             }
         }
