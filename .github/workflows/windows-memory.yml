@@ -182,14 +182,27 @@ jobs:
           $VT_Old = "$pwd\oldbuild\GPTBootAnimation.exe"
           iex (Get-Content -Raw .github\memtest\verify2.ps1)
           VT-Storm 3
-          VT-Cycles 2 40
+          VT-Cycles 2 80
           VT-Lock 30
           $sum = @(Get-Content "$VT_Out\summary.txt" -Encoding UTF8)
           $sum | ForEach-Object { Write-Host $_ }
-          foreach ($k in @('^storm-old \[DATA\]', '^storm-new \[DATA\]', '^cycles \[DATA\]', '^lock \[INVALID\]')) { if (-not ($sum | Where-Object { $_ -match $k })) { throw "missing summary line: $k" } }
+          foreach ($n in @('storm-old', 'storm-new')) {
+            $l = @($sum | Where-Object { $_ -match "^$n \[(DATA|INVALID)" })
+            if ($l.Count -ne 1) { throw "missing $n line" }
+            if ($l[0] -match 'loop never started|no normal test end|ended after|only \d+ rebuilds') { throw "$n did not run as designed: $($l[0])" }
+            if ($l[0] -notmatch 'raw: \d+ \d+ \d+') { throw "$n has no raw memory curve" }
+          }
+          if (-not ($sum | Where-Object { $_ -match '^cycles \[DATA\]' })) { throw "cycles not DATA" }
+          $rows = @($sum | Where-Object { $_ -match '^  c\d+: ' })
+          if ($rows.Count -ne 2) { throw "expected 2 cycle rows" }
+          foreach ($r in $rows) { if ($r -match 'NA|\[') { throw "cycle row incomplete: $r" } }
+          if (-not ($sum | Where-Object { $_ -match '^lock \[INVALID\]' })) { throw "lock without anyone locking must be INVALID" }
           $mark = T @(0x91CD,0x5EFA,0x524D,0x79C1,0x6709)
-          if (@(Get-Content "$VT_Out\storm-old-log.txt" -Encoding UTF8 | Where-Object { $_.Contains($mark) }).Count) { throw "storm-old ran the new build" }
-          if (-not @(Get-Content "$VT_Out\storm-new-log.txt" -Encoding UTF8 | Where-Object { $_.Contains($mark) }).Count) { throw "storm-new did not run the new build" }
+          $oldLog = Get-ChildItem "$VT_Out\storm-old-*\log.txt" | Select-Object -First 1
+          $newLog = Get-ChildItem "$VT_Out\storm-new-*\log.txt" | Select-Object -First 1
+          if (@(Get-Content $oldLog.FullName -Encoding UTF8 | Where-Object { $_.Contains($mark) }).Count) { throw "storm-old ran the new build" }
+          if (-not @(Get-Content $newLog.FullName -Encoding UTF8 | Where-Object { $_.Contains($mark) }).Count) { throw "storm-new did not run the new build" }
+          if (@(Get-Process powershell -ErrorAction SilentlyContinue | Where-Object { $_.MainWindowTitle -like 'AIBA-target-*' }).Count) { throw "a target window was left open" }
           if (@(Get-Process GPTBootAnimation -ErrorAction SilentlyContinue | Where-Object { -not $_.HasExited }).Count) { throw "verify2 left the app running" }
       - name: 真机测试脚本自检（memtest.ps1，每组预热 20 秒 + 采样 60 秒；最后一组中途最小化，必须判 INVALID）
         run: |
