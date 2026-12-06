@@ -172,10 +172,9 @@ jobs:
           git fetch -q --depth 1 origin $old
           if ($LASTEXITCODE) { throw "could not fetch the old commit" }
           Copy-Item codex\windows "$pwd\oldtree" -Recurse
-          git --work-tree="$pwd\oldsrc" checkout $old -- codex/windows/src/GPTBootAnimation.cs
+          cmd /c "git show ${old}:codex/windows/src/GPTBootAnimation.cs > oldtree\src\GPTBootAnimation.cs"
           if ($LASTEXITCODE) { throw "could not check out the old source" }
-          git reset -q -- codex/windows/src/GPTBootAnimation.cs
-          Copy-Item "$pwd\oldsrc\codex\windows\src\GPTBootAnimation.cs" "$pwd\oldtree\src\GPTBootAnimation.cs" -Force
+          if ((Get-FileHash oldtree\src\GPTBootAnimation.cs).Hash -eq (Get-FileHash codex\windows\src\GPTBootAnimation.cs).Hash) { throw "old source is identical to the new one" }
           powershell -ExecutionPolicy Bypass -File oldtree\build.ps1 -Out "$pwd\oldbuild"
           if ($LASTEXITCODE) { throw "old build failed" }
           $VT_Root = "$pwd"
