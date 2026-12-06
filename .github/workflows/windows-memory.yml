@@ -39,10 +39,9 @@ jobs:
           $root = "$pwd\mt"
           New-Item -ItemType Directory -Force $root | Out-Null
           Copy-Item build $root\build -Recurse
-          $code = Get-Content -Raw .github\memtest\memtest.ps1
-          $code = $code.Replace("`$MT_Root = 'D:\AIBA-memtest-1206'", "`$MT_Root = '$root'")
-          if (-not $code.Contains("`$MT_Root = '$root'")) { throw "root override did not apply" }
-          iex $code
+          $MT_Root = $root
+          iex (Get-Content -Raw .github\memtest\memtest.ps1)
+          if ($MT_Exe -ne "$root\build\GPTBootAnimation.exe") { throw "root override did not apply: $MT_Exe" }
           foreach ($g in @('A', 'B', 'C', 'D')) { MemTest $g 30 }
           Get-Content $root\result\summary.txt
           $sum = @(Get-Content $root\result\summary.txt)

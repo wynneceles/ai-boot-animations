@@ -9,8 +9,8 @@
 # Each group: fresh process over a maximized Notepad, 60 s warm-up, then sampling every 5 s.
 # Output: D:\AIBA-memtest-1206\result\<group>.csv and a one-line summary in summary.txt
 
-$MT_Root = 'D:\AIBA-memtest-1206'
-if ($MyInvocation.MyCommand.Path) { $MT_Root = Split-Path -Parent $MyInvocation.MyCommand.Path }
+# Unzipped somewhere else? Set it first, e.g.  $MT_Root = 'E:\AIBA-memtest-1206'  then load this file.
+if (-not $MT_Root) { $MT_Root = 'D:\AIBA-memtest-1206' }
 $MT_Exe = Join-Path $MT_Root 'build\GPTBootAnimation.exe'
 $MT_Out = Join-Path $MT_Root 'result'
 $MT_Log = Join-Path $env:LOCALAPPDATA 'GPTBootAnimation\log.txt'
