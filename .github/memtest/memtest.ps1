@@ -6,11 +6,13 @@
 #   B = never replace the standby player      (--recycle-every 0)
 #   C = A + WPF software rendering only       (--software-only)
 #   D = A + forced GC after closing a player  (--reclaim)
-# Every group: fresh process, default settings (--fresh-config), auto-pause disabled (--no-auto-pause),
-# its own log file, over a Notepad window showing a unique empty .txt file.
+# Every group: fresh process, default settings (--fresh-config), auto-pause only logged (--no-auto-pause),
+# its own log file, over a maximized Notepad window showing a unique empty .txt file.
+# Lock screen, screen saver, minimizing / covering Notepad still interrupt a group: it is then marked INVALID.
 # Results go to <root>\result-<load time>\ : <group>-<time>.csv, <group>-<time>-log.txt, summary.txt
 
 if (-not $MT_Root) { $MT_Root = 'D:\AIBA-memtest-1206' }
+if ($MT_Interactive -eq $null) { $MT_Interactive = $true }   # CI sets $false: never wait for a key press
 $MT_Exe = Join-Path $MT_Root 'build\GPTBootAnimation.exe'
 $MT_Out = Join-Path $MT_Root ('result-' + (Get-Date -Format 'yyyyMMdd-HHmmss'))
 $MT_Inv = [Globalization.CultureInfo]::InvariantCulture
@@ -19,20 +21,33 @@ if (-not ('MT.Native' -as [type])) {
   Add-Type -Namespace MT -Name Native -MemberDefinition @'
 [DllImport("user32.dll")] public static extern uint GetGuiResources(IntPtr h, uint flags);
 [DllImport("user32.dll")] public static extern bool IsZoomed(IntPtr h);
+[DllImport("user32.dll")] public static extern bool IsWindow(IntPtr h);
+[DllImport("user32.dll")] public static extern bool IsWindowVisible(IntPtr h);
+[DllImport("user32.dll")] public static extern bool IsIconic(IntPtr h);
 [DllImport("user32.dll")] public static extern bool GetWindowRect(IntPtr h, out RECT r);
 [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr h);
+[DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();
+[DllImport("user32.dll")] public static extern bool ShowWindow(IntPtr h, int cmd);
+[DllImport("user32.dll")] public static extern bool PostMessage(IntPtr h, uint msg, IntPtr w, IntPtr l);
 [DllImport("kernel32.dll")] public static extern uint SetThreadExecutionState(uint f);
 public struct RECT { public int Left, Top, Right, Bottom; }
 '@
 }
 
 function MT-F($v) { if ($v -eq $null) { return 'NA' } return ([double]$v).ToString('0.0', $MT_Inv) }
+function MT-Tag([int[]]$codes) { return [string]::Concat([char[]]$codes) }   # Chinese log tags from code points: script stays ASCII
+
+function MT-Rect($h) {
+  $rc = New-Object MT.Native+RECT
+  if (-not [MT.Native]::GetWindowRect($h, [ref]$rc)) { return $null }
+  return ('{0}x{1}' -f ($rc.Right - $rc.Left), ($rc.Bottom - $rc.Top))
+}
 
 # GPU memory (MiB) and busiest decode / 3D engine (%) of one process; $null = could not read
 function MT-Gpu($procId) {
-  $r = @{ ded = $null; sh = $null; dec = $null; d3 = $null; memHits = 0; engHits = 0; err = '' }
+  $r = @{ ded = $null; sh = $null; dec = $null; d3 = $null; memHits = 0; engHits = 0; decHits = 0; err = '' }
   try {
-    $rows = @(Get-CimInstance Win32_PerfFormattedData_GPUPerformanceCounters_GPUProcessMemory -ErrorAction Stop |
+    $rows = @(Get-CimInstance Win32_PerfFormattedData_GPUPerformanceCounters_GPUProcessMemory -OperationTimeoutSec 3 -ErrorAction Stop |
       Where-Object { $_.Name -like "pid_${procId}_*" })
     $r.memHits = $rows.Count
     if ($rows.Count -gt 0) {
@@ -41,14 +56,15 @@ function MT-Gpu($procId) {
     }
   } catch { $r.err += 'mem:' + $_.Exception.GetType().Name + ' ' }
   try {
-    $eng = @(Get-CimInstance Win32_PerfFormattedData_GPUPerformanceCounters_GPUEngine -ErrorAction Stop |
+    $eng = @(Get-CimInstance Win32_PerfFormattedData_GPUPerformanceCounters_GPUEngine -OperationTimeoutSec 3 -ErrorAction Stop |
       Where-Object { $_.Name -like "pid_${procId}_*" })
     $r.engHits = $eng.Count
     if ($eng.Count -gt 0) {
       $dec = @($eng | Where-Object { $_.Name -like '*engtype_VideoDecode*' })
       $d3 = @($eng | Where-Object { $_.Name -like '*engtype_3D*' })
-      $r.dec = if ($dec.Count) { ($dec | Measure-Object -Property UtilizationPercentage -Maximum).Maximum } else { 0 }
-      $r.d3 = if ($d3.Count) { ($d3 | Measure-Object -Property UtilizationPercentage -Maximum).Maximum } else { 0 }
+      $r.decHits = $dec.Count
+      if ($dec.Count) { $r.dec = ($dec | Measure-Object -Property UtilizationPercentage -Maximum).Maximum }
+      if ($d3.Count) { $r.d3 = ($d3 | Measure-Object -Property UtilizationPercentage -Maximum).Maximum }
     }
   } catch { $r.err += 'eng:' + $_.Exception.GetType().Name + ' ' }
   return $r
@@ -63,16 +79,14 @@ function MT-Slope($xs, $ys) {   # least squares, MiB per minute
   return $num / $den * 60
 }
 
-function MT-Count($lines, [int[]]$codes) {   # count log lines containing a Chinese tag (built from code points: script stays ASCII)
-  $s = [string]::Concat([char[]]$codes)
-  return @($lines | Where-Object { $_.Contains($s) }).Count
-}
+function MT-MaxGap($xs) { $m = 0.0; for ($i = 1; $i -lt $xs.Count; $i++) { $d = $xs[$i] - $xs[$i - 1]; if ($d -gt $m) { $m = $d } }; return $m }
 
-function MT-Laps($lines) {   # loop count from heartbeat lines ("... N laps ...", tag built from code points)
-  $tag = [string]::Concat([char[]](0x5DF2,0x5FAA,0x73AF))
-  $out = @()
-  foreach ($l in $lines) { $i = $l.IndexOf($tag); if ($i -ge 0) { $m = [regex]::Match($l.Substring($i), '\d+'); if ($m.Success) { $out += [int]$m.Value } } }
-  return ,$out
+# log line -> seconds since $t0 (log lines start with "yyyy-MM-dd HH:mm:ss.fff ")
+function MT-LogTime($line, $t0) {
+  if ($line.Length -lt 23) { return $null }
+  $d = [datetime]::MinValue
+  if (-not [datetime]::TryParseExact($line.Substring(0, 23), 'yyyy-MM-dd HH:mm:ss.fff', $MT_Inv, 'None', [ref]$d)) { return $null }
+  return ($d - $t0).TotalSeconds
 }
 
 function MemTest($Group, $Seconds = 300, $Warmup = 60) {
@@ -87,12 +101,13 @@ function MemTest($Group, $Seconds = 300, $Warmup = 60) {
   $txtName = "memtest-$tag.txt"
   $txt = Join-Path $MT_Out $txtName
   Set-Content $txt '' -Encoding ASCII
-  'time_s,private_mib,working_mib,handles,gdi,user,gpu_dedicated_mib,gpu_shared_mib,gpu_mem_instances,video_decode_max_pct,gpu3d_max_pct,gpu_engine_instances,system_committed_mib,errors' | Set-Content $csv -Encoding ASCII
+  'time_s,private_mib,working_mib,handles,gdi,user,gpu_dedicated_mib,gpu_shared_mib,gpu_mem_instances,video_decode_max_pct,video_decode_instances,gpu3d_max_pct,gpu_engine_instances,system_committed_mib,target_ok,errors' | Set-Content $csv -Encoding ASCII
   $status = 'OK'; $notes = @()
-  $np = $null; $app = $null; $win = $null; $ownNotepad = $false
-  $xs = @(); $ps = @(); $gs = @()
+  $np = $null; $app = $null; $win = $null; $h = [IntPtr]::Zero; $ownNotepad = $false; $size0 = $null
+  $samples = @()
   $total = $Warmup + $Seconds
-  [void][MT.Native]::SetThreadExecutionState([uint32]2147483651)   # ES_CONTINUOUS|ES_DISPLAY_REQUIRED|ES_SYSTEM_REQUIRED: no screen-off / sleep while testing
+  $power = [MT.Native]::SetThreadExecutionState([uint32]2147483651)   # ES_CONTINUOUS|ES_DISPLAY_REQUIRED|ES_SYSTEM_REQUIRED
+  if ($power -eq 0) { $notes += 'WARNING could not stop screen-off / sleep (SetThreadExecutionState failed): keep the computer awake by hand' }
   try {
     $np = Start-Process notepad -ArgumentList "`"$txt`"" -WindowStyle Maximized -PassThru
     # find the Notepad window showing our file (Windows 11 Notepad may hand it to another process)
@@ -103,11 +118,18 @@ function MemTest($Group, $Seconds = 300, $Warmup = 60) {
     if (-not $win) { throw 'notepad window with the test file not found' }
     $ownNotepad = ($win.Id -eq $np.Id)
     $h = $win.MainWindowHandle
-    $rc = New-Object MT.Native+RECT; [void][MT.Native]::GetWindowRect($h, [ref]$rc)
-    $notes += ('notepad pid {0} own={1} hwnd {2} maximized={3} rect {4}x{5}' -f $win.Id, $ownNotepad, $h, [MT.Native]::IsZoomed($h), ($rc.Right - $rc.Left), ($rc.Bottom - $rc.Top))
-    if (-not [MT.Native]::IsZoomed($h)) { $notes += 'WARNING notepad not maximized' }
+    $size0 = MT-Rect $h
+    $notes += ('notepad pid {0} own={1} hwnd {2} maximized={3} size {4}' -f $win.Id, $ownNotepad, $h, [MT.Native]::IsZoomed($h), $size0)
+    if (-not $size0) { throw 'cannot read the Notepad window size' }
+    if (-not [MT.Native]::IsZoomed($h)) { throw 'Notepad did not open maximized' }
     [void][MT.Native]::SetForegroundWindow($h)
+    Start-Sleep -Milliseconds 500
+    if ([MT.Native]::GetForegroundWindow() -ne $h) {
+      if ($MT_Interactive) { [void](Read-Host "Bring the Notepad window '$txtName' to the front (click it once), come back here and press Enter") ; [void][MT.Native]::SetForegroundWindow($h) }
+      else { $notes += 'WARNING Notepad is not the foreground window' }
+    }
 
+    $t0 = Get-Date
     $app = Start-Process $MT_Exe -PassThru -ArgumentList ("--target-title `"$txtName`" --play loop --exit-after " + ($total + 15) +
       " --perf-log 30 --heartbeat 15 --fresh-config --no-auto-pause --log-file `"$log`"" + $extra)
     Write-Host "group $Group started (pid $($app.Id)), $total s. Do not touch this computer."
@@ -115,59 +137,99 @@ function MemTest($Group, $Seconds = 300, $Warmup = 60) {
     $next = 5.0
     while ($sw.Elapsed.TotalSeconds -lt $total) {
       $wait = $next - $sw.Elapsed.TotalSeconds; if ($wait -gt 0) { Start-Sleep -Milliseconds ([int]($wait * 1000)) }
-      $next += 5.0
+      while ($next -le $sw.Elapsed.TotalSeconds) { $next += 5.0 }   # skip slots already missed (slow queries)
       $app.Refresh()
       if ($app.HasExited) { $status = 'INVALID'; $notes += "app exited early at $([int]$sw.Elapsed.TotalSeconds) s (code $($app.ExitCode))"; break }
       $t = $sw.Elapsed.TotalSeconds
+      if ($MT_OnSample) { & $MT_OnSample $t $h }   # self-check hook only (CI): e.g. minimize the target late in a run
       $priv = $app.PrivateMemorySize64 / 1MB
+      $targetOk = [MT.Native]::IsWindow($h) -and [MT.Native]::IsWindowVisible($h) -and -not [MT.Native]::IsIconic($h) -and ((MT-Rect $h) -eq $size0)
       $g = MT-Gpu $app.Id
       $commit = $null
-      try { $commit = (Get-CimInstance Win32_PerfFormattedData_PerfOS_Memory -ErrorAction Stop).CommittedBytes / 1MB } catch { $g.err += 'commit ' }
+      try { $commit = (Get-CimInstance Win32_PerfFormattedData_PerfOS_Memory -OperationTimeoutSec 3 -ErrorAction Stop).CommittedBytes / 1MB } catch { $g.err += 'commit ' }
       $gdi = [MT.Native]::GetGuiResources($app.Handle, 0); $usr = [MT.Native]::GetGuiResources($app.Handle, 1)
       $row = @((MT-F $t), (MT-F $priv), (MT-F ($app.WorkingSet64 / 1MB)), $app.HandleCount,
         $(if ($gdi) { $gdi } else { 'NA' }), $(if ($usr) { $usr } else { 'NA' }),
-        (MT-F $g.ded), (MT-F $g.sh), $g.memHits, (MT-F $g.dec), (MT-F $g.d3), $g.engHits, (MT-F $commit), $g.err.Trim()) -join ','
+        (MT-F $g.ded), (MT-F $g.sh), $g.memHits, (MT-F $g.dec), $g.decHits, (MT-F $g.d3), $g.engHits, (MT-F $commit), $targetOk, $g.err.Trim()) -join ','
       Add-Content $csv $row -Encoding ASCII
-      if ($t -ge $Warmup) {
-        $xs += $t; $ps += $priv
-        if ($g.ded -ne $null) { $gs += ($g.ded + $g.sh) } else { $gs += [double]::NaN }
-      }
-      if (($next - 5.0) % 30 -eq 0) { Write-Host $row }
+      $samples += New-Object PSObject -Property @{ t = $t; priv = $priv; gpu = $(if ($g.ded -ne $null) { $g.ded + $g.sh } else { $null }); ok = $targetOk; dec = $g.decHits }
+      if ([int]$t % 30 -lt 5) { Write-Host $row }
     }
   } catch {
     $status = 'INVALID'; $notes += ('error: ' + $_.Exception.Message)
   } finally {
     if ($app -and -not $app.HasExited) { $app | Wait-Process -Timeout 40 -ErrorAction SilentlyContinue }
     if ($app -and -not $app.HasExited) { $app | Stop-Process -Force -ErrorAction SilentlyContinue; $notes += 'app had to be killed' }
-    if ($ownNotepad) { Stop-Process -Id $win.Id -Force -ErrorAction SilentlyContinue }
-    elseif ($win) { $notes += "Notepad window belongs to another Notepad process: close the tab $txtName by hand" }
-    [void][MT.Native]::SetThreadExecutionState([uint32]2147483648)   # ES_CONTINUOUS: back to normal
+    if ($ownNotepad -and [MT.Native]::IsWindow($h)) { [void][MT.Native]::PostMessage($h, 0x0010, [IntPtr]::Zero, [IntPtr]::Zero) }   # WM_CLOSE (empty file: no save prompt)
+    elseif ($win -and -not $ownNotepad) { $notes += "Notepad window belongs to another Notepad process: close the tab $txtName by hand" }
+    if ($power -ne 0) { [void][MT.Native]::SetThreadExecutionState([uint32]2147483648) }   # ES_CONTINUOUS: back to normal
   }
 
-  # validity, from the app's own log
+  # ---- validity, from the app's own log ----
   $lines = @(Get-Content $log -Encoding UTF8 -ErrorAction SilentlyContinue)
-  $laps = MT-Laps $lines
-  $ignoredPause = MT-Count $lines @(0x5FFD,0x7565,0x81EA,0x52A8,0x6682,0x505C)   # "auto-pause ignored"
-  $recover = MT-Count $lines @(0x81EA,0x52A8,0x6062,0x590D,0xFF08)              # "auto recovery ("
-  $replaced = MT-Count $lines @(0x5F85,0x547D,0x64AD,0x653E,0x5668,0x6362,0x65B0) # "standby player replaced"
-  $static = MT-Count $lines @(0x9759,0x6001,0x80CC,0x666F)                      # "static background"
-  $hidden = MT-Count $lines @(0x76EE,0x6807,0x7A97,0x53E3,0x770B,0x4E0D,0x89C1)   # "target window not visible"
-  if ($laps.Count -lt 3) { $status = 'INVALID'; $notes += "too few heartbeats ($($laps.Count))" }
-  elseif ($laps[-1] -le $laps[1]) { $status = 'INVALID'; $notes += "loop not advancing (laps $($laps -join ' '))" }
-  if ($static -gt 0) { $status = 'INVALID'; $notes += 'static background was used' }
-  if ($ignoredPause -gt 0) { $notes += "WARNING auto-pause would have triggered $ignoredPause time(s) (window covered / idle): rerun if the picture was hidden" }
-  if ($hidden -gt 0) { $notes += "WARNING overlay hidden $hidden time(s) (target minimized / hidden)" }
-  if ($recover -gt 0) { $notes += "player rebuilt $recover time(s)" }
-  if ($xs.Count -lt [int]($Seconds / 5 * 0.8)) { $status = 'INVALID'; $notes += "only $($xs.Count) samples after warm-up" }
+  $beatTag = MT-Tag @(0x5FAA,0x73AF,0x80CC,0x666F,0x8FD0,0x884C,0x4E2D)   # loop heartbeat line
+  $lapTag = MT-Tag @(0x5DF2,0x5FAA,0x73AF)
+  $beats = @()
+  if ($t0) {
+    foreach ($l in $lines) {
+      if (-not $l.Contains($beatTag)) { continue }
+      $i = $l.IndexOf($lapTag); if ($i -lt 0) { continue }
+      $m = [regex]::Match($l.Substring($i), '\d+'); $bt = MT-LogTime $l $t0
+      if ($m.Success -and $bt -ne $null) { $beats += New-Object PSObject -Property @{ t = $bt; laps = [int]$m.Value } }
+    }
+  }
+  # warm-up starts once the video is seen advancing
+  $firstLap = $beats | Where-Object { $_.laps -ge 1 } | Select-Object -First 1
+  $fitStart = $Warmup
+  if ($firstLap) { $fitStart = [Math]::Max($Warmup, $firstLap.t + 30) } else { $status = 'INVALID'; $notes += 'loop never seen advancing in the log' }
+  $fit = @($samples | Where-Object { $_.t -ge $fitStart })
+  $xs = @($fit | ForEach-Object { $_.t }); $ps = @($fit | ForEach-Object { $_.priv })
 
-  $gOk = @(); $xg = @()
-  for ($i = 0; $i -lt $gs.Count; $i++) { if (-not [double]::IsNaN($gs[$i])) { $gOk += $gs[$i]; $xg += $xs[$i] } }
-  $first = $null; $last = $null; if ($xs.Count) { $first = $xs[0]; $last = $xs[-1] }
-  $p0 = $null; $p1 = $null; if ($ps.Count) { $p0 = $ps[0]; $p1 = $ps[-1] }
-  $g0 = $null; $g1 = $null; if ($gOk.Count) { $g0 = $gOk[0]; $g1 = $gOk[-1] }
-  $line = '{0} [{1}] fit {2}-{3} s, n={4}: private {5} -> {6} MiB ({7} MiB/min); gpu mem n={8} {9} -> {10} MiB ({11} MiB/min); laps {12}; replaced {13}; rebuilt {14}' -f
-    $tag, $status, (MT-F $first), (MT-F $last), $xs.Count, (MT-F $p0), (MT-F $p1), (MT-F (MT-Slope $xs $ps)),
-    $gOk.Count, (MT-F $g0), (MT-F $g1), (MT-F (MT-Slope $xg $gOk)), $(if ($laps.Count) { $laps[-1] } else { 'NA' }), $replaced, $recover
+  # heartbeats must cover the whole fit window and keep counting up
+  $wb = @($beats | Where-Object { $_.t -ge $fitStart - 20 })
+  if ($wb.Count -lt 3) { $status = 'INVALID'; $notes += "too few heartbeats in the fit window ($($wb.Count))" }
+  else {
+    for ($i = 1; $i -lt $wb.Count; $i++) {
+      if ($wb[$i].laps -le $wb[$i - 1].laps) { $status = 'INVALID'; $notes += ('loop stalled between {0} s and {1} s (laps {2} -> {3})' -f [int]$wb[$i - 1].t, [int]$wb[$i].t, $wb[$i - 1].laps, $wb[$i].laps); break }
+    }
+    if ((MT-MaxGap @($wb | ForEach-Object { $_.t })) -gt 40) { $status = 'INVALID'; $notes += 'missing heartbeats (gap > 40 s)' }
+    if ($xs.Count -and $wb[-1].t -lt $xs[-1] - 30) { $status = 'INVALID'; $notes += ('heartbeats stop at {0} s, samples go to {1} s' -f [int]$wb[-1].t, [int]$xs[-1]) }
+  }
+
+  # events inside the fit window
+  function InFit($tagCodes) { $tg = MT-Tag $tagCodes; return @($lines | Where-Object { $_.Contains($tg) -and ((MT-LogTime $_ $t0) -ge $fitStart - 5) }).Count }
+  $covered = InFit @(0x5FFD,0x7565,0x81EA,0x52A8,0x6682,0x505C,0xFF08,0x88AB,0x906E,0x6321)   # ignored auto-pause (covered)
+  $idle = InFit @(0x5FFD,0x7565,0x81EA,0x52A8,0x6682,0x505C,0xFF08,0x6CA1,0x4EBA)          # ignored auto-pause (idle) - harmless
+  $hidden = InFit @(0x76EE,0x6807,0x7A97,0x53E3,0x770B,0x4E0D,0x89C1)                       # target window not visible
+  $static = @($lines | Where-Object { $_.Contains((MT-Tag @(0x9759,0x6001,0x80CC,0x666F))) }).Count   # static background (anywhere)
+  $recover = @($lines | Where-Object { $_.Contains((MT-Tag @(0x81EA,0x52A8,0x6062,0x590D,0xFF08))) }).Count   # auto recovery (rebuild)
+  $replaced = @($lines | Where-Object { $_.Contains((MT-Tag @(0x5F85,0x547D,0x64AD,0x653E,0x5668,0x6362,0x65B0))) }).Count   # standby player replaced
+  $badTarget = @($fit | Where-Object { -not $_.ok }).Count
+  if ($static) { $status = 'INVALID'; $notes += 'static background was used' }
+  if ($covered) { $status = 'INVALID'; $notes += 'Notepad was covered during the fit window' }
+  if ($hidden) { $status = 'INVALID'; $notes += 'target window hidden / minimized during the fit window' }
+  if ($badTarget) { $status = 'INVALID'; $notes += "Notepad window gone / hidden / resized in $badTarget sample(s)" }
+  if ($idle) { $notes += 'idle auto-pause ignored (fine)' }
+  if ($recover -and $status -eq 'OK') { $status = 'REBUILT'; $notes += "player rebuilt $recover time(s): keep as evidence, rerun this group for the slope comparison" }
+
+  # sampling coverage
+  if ($xs.Count -lt 3) { $status = 'INVALID'; $notes += "only $($xs.Count) samples after warm-up" }
+  else {
+    $span = $xs[-1] - $xs[0]
+    if ($span -lt ($total - $fitStart) * 0.85) { $status = 'INVALID'; $notes += ('samples cover only {0} s of the fit window' -f [int]$span) }
+    if ((MT-MaxGap $xs) -gt 15) { $status = 'INVALID'; $notes += ('sampling gap {0} s' -f [int](MT-MaxGap $xs)) }
+  }
+  $gf = @($fit | Where-Object { $_.gpu -ne $null })
+  $xg = @($gf | ForEach-Object { $_.t }); $gv = @($gf | ForEach-Object { $_.gpu })
+  $gpuNote = 'none'
+  if ($gf.Count -ge 3) { $gpuNote = '{0} -> {1} MiB ({2} MiB/min) over {3}-{4} s, n={5}' -f (MT-F $gv[0]), (MT-F $gv[-1]), (MT-F (MT-Slope $xg $gv)), [int]$xg[0], [int]$xg[-1], $gf.Count }
+  if (-not @($samples | Where-Object { $_.dec -gt 0 }).Count) { $notes += 'no VideoDecode engine instance seen for this process (cannot tell hardware vs software decode)' }
+
+  $first = $null; $last = $null; $p0 = $null; $p1 = $null
+  if ($xs.Count) { $first = $xs[0]; $last = $xs[-1]; $p0 = $ps[0]; $p1 = $ps[-1] }
+  $line = '{0} [{1}] fit {2}-{3} s, n={4}: private {5} -> {6} MiB ({7} MiB/min); gpu mem {8}; laps {9}; replaced {10}; rebuilt {11}' -f
+    $tag, $status, (MT-F $first), (MT-F $last), $xs.Count, (MT-F $p0), (MT-F $p1), (MT-F (MT-Slope $xs $ps)), $gpuNote,
+    $(if ($beats.Count) { $beats[-1].laps } else { 'NA' }), $replaced, $recover
   New-Item -ItemType Directory -Force $MT_Out | Out-Null
   Add-Content (Join-Path $MT_Out 'summary.txt') $line -Encoding UTF8
   foreach ($n in $notes) { Add-Content (Join-Path $MT_Out 'summary.txt') ('    ' + $n) -Encoding UTF8 }

@@ -116,6 +116,7 @@ namespace GPTBootAnimation
 
         public void Save()
         {
+            if (Dev.FreshConfig) return;   // 测试：不写用户的设置文件
             try
             {
                 Directory.CreateDirectory(Dir);
@@ -1853,13 +1854,16 @@ namespace GPTBootAnimation
 
         /// 自动暂停原因成立 / 消失；CheckIdle、CheckCover 每秒各调一次。读不到情况时调用方不要调，原因保持原样。
         /// 这里只登记，停不停由 Tick 里随后的 ApplyPause 统一决定（同一轮一个原因消失、另一个出现时不会先放一下再停）
+        int diagIgnored;   // --no-auto-pause 时被忽略的自动暂停原因
         void SetAutoReason(int why, bool on, string log)
         {
             bool was = (autoWhy & why) != 0;
-            if (on && Dev.NoAutoPause && why != AutoHidden)
+            if (Dev.NoAutoPause && why != AutoHidden)
             {
-                // 测试：只记下来（测内存的脚本看到这行就把这一组判作受干扰），不真的暂停
-                if (!was) Log.W("（测试）忽略自动暂停：" + log);
+                // 测试：不真的暂停，只在原因出现 / 消失时各记一行（测内存的脚本按「遮挡」判这一组受干扰，「没人操作」照常采样）
+                bool had = (diagIgnored & why) != 0;
+                if (on && !had) { diagIgnored |= why; Log.W("（测试）忽略自动暂停（" + AutoWhyText(why) + "）：" + log); }
+                else if (!on && had) { diagIgnored &= ~why; Log.W("（测试）自动暂停原因消失（" + AutoWhyText(why) + "）：" + log); }
                 return;
             }
             if (on) autoWhy |= why;
@@ -2167,7 +2171,7 @@ namespace GPTBootAnimation
         public void PreviewLoop() { StartOnCurrent(false); }
         public void StopShow() { if (show != null) show.Finish(true); }
         public void ToggleLoopNow() { if (show != null && show.Playing) show.Finish(true); else PreviewLoop(); }
-        public void OpenConfig() { Config.Save(); try { Process.Start("notepad.exe", "\"" + Config.FilePath + "\""); } catch { } }
+        public void OpenConfig() { if (Dev.FreshConfig) return; Config.Save(); try { Process.Start("notepad.exe", "\"" + Config.FilePath + "\""); } catch { } }
 
         public void Update(Action<Config> change, object from)
         {

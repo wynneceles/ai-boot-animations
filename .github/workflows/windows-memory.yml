@@ -34,25 +34,36 @@ jobs:
           Install-WindowsFeature Server-Media-Foundation | Format-List
       - name: 编译
         run: powershell -ExecutionPolicy Bypass -File codex\windows\build.ps1 -Out "$pwd\build"
-      - name: 真机测试脚本自检（memtest.ps1，每组预热 20 秒 + 采样 40 秒）
+      - name: 真机测试脚本自检（memtest.ps1，每组预热 20 秒 + 采样 60 秒；最后一组中途最小化，必须判 INVALID）
         run: |
           $root = "$pwd\mt"
           New-Item -ItemType Directory -Force $root | Out-Null
           Copy-Item build $root\build -Recurse
-          # 用户自己的设置里开着静态背景：测试必须不受影响（--fresh-config）
+          # 用户自己的设置里开着静态背景：测试必须不受影响，也不能改写它（--fresh-config）
           $cfgDir = "$env:APPDATA\GPTBootAnimation"
           New-Item -ItemType Directory -Force $cfgDir | Out-Null
-          Set-Content "$cfgDir\config.json" '{ "staticBackground" : true }' -Encoding UTF8
+          $cfgText = '{ "staticBackground" : true }'
+          Set-Content "$cfgDir\config.json" $cfgText -Encoding UTF8
           $MT_Root = $root
+          $MT_Interactive = $false
           iex (Get-Content -Raw .github\memtest\memtest.ps1)
           if ($MT_Exe -ne "$root\build\GPTBootAnimation.exe") { throw "root override did not apply: $MT_Exe" }
-          foreach ($g in @('A', 'B', 'C', 'D')) { MemTest $g 40 20 }
+          foreach ($g in @('A', 'B', 'C', 'D')) { MemTest $g 60 20 }
+          $sum = @(Get-Content "$MT_Out\summary.txt" -Encoding UTF8)
+          $heads = @($sum | Where-Object { $_ -match '^[ABCD]-\d+ \[' })
+          if ($heads.Count -ne 4) { $sum | ForEach-Object { Write-Host $_ }; throw "expected 4 summary lines, got $($heads.Count)" }
+          $bad = @($heads | Where-Object { $_ -notmatch '\[OK\]' })
+          if ($bad.Count) { $sum | ForEach-Object { Write-Host $_ }; throw "some groups invalid" }
+          # 负例：采样到第 50 秒把记事本最小化，这组必须判 INVALID 且写明原因
+          $MT_OnSample = { param($t, $h) if ($t -ge 50 -and -not [MT.Native]::IsIconic($h)) { [void][MT.Native]::ShowWindow($h, 6) } }
+          MemTest A 60 20
+          $MT_OnSample = $null
           $sum = @(Get-Content "$MT_Out\summary.txt" -Encoding UTF8)
           $sum | ForEach-Object { Write-Host $_ }
           $heads = @($sum | Where-Object { $_ -match '^[ABCD]-\d+ \[' })
-          if ($heads.Count -ne 4) { throw "expected 4 summary lines, got $($heads.Count)" }
-          $bad = @($heads | Where-Object { $_ -notmatch '\[OK\]' })
-          if ($bad.Count) { throw "some groups invalid" }
+          if ($heads.Count -ne 5) { throw "expected 5 summary lines, got $($heads.Count)" }
+          if ($heads[4] -notmatch '\[INVALID\]') { throw "minimized run was not marked INVALID" }
+          if (-not ($sum | Where-Object { $_ -match 'hidden|minimized|resized' })) { throw "minimized run has no reason line" }
           Get-ChildItem $MT_Out | Format-Table Name, Length
           foreach ($f in Get-ChildItem "$MT_Out\*.csv") { Write-Host "== $($f.Name)"; Get-Content $f | Select-Object -First 3; Get-Content $f | Select-Object -Last 1 }
           $c = Get-Content (Get-ChildItem "$MT_Out\C-*-log.txt").FullName -Encoding UTF8
@@ -61,7 +72,10 @@ jobs:
           $on = [string]::Concat([char[]](0x4E3B,0x52A8,0x56DE,0x6536)) + ' ' + [string][char]0x5F00
           $d = Get-Content (Get-ChildItem "$MT_Out\D-*-log.txt").FullName -Encoding UTF8
           if (-not ($d | Where-Object { $_.Contains($on) })) { throw "group D did not enable reclaim" }
+          Start-Sleep 2
           if (Get-Process notepad -ErrorAction SilentlyContinue) { throw "test left a Notepad window open" }
+          if (Get-Process GPTBootAnimation -ErrorAction SilentlyContinue) { throw "test left the app running" }
+          if ((Get-Content -Raw "$cfgDir\config.json").Trim() -ne $cfgText) { throw "test rewrote the user's config.json" }
           if (Get-ItemProperty 'HKCU:\Software\Microsoft\DirectX\UserGpuPreferences' -ErrorAction SilentlyContinue | Get-Member -Name "*mt\build*" -ErrorAction SilentlyContinue) { throw "test wrote a GPU preference" }
           Remove-Item "$cfgDir\config.json" -Force
       - name: 日志
