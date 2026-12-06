@@ -100,6 +100,29 @@ jobs:
           Write-Host "early-exit rollback OK"
           Get-Process GPTBootAnimation -ErrorAction SilentlyContinue | Stop-Process -Force
           Get-Process notepad -ErrorAction SilentlyContinue | Stop-Process -Force
+          # 4) 新进程回话后马上退出：旧进程不能跟着退，要拿回锁继续常驻
+          $s = Scenario 'ackexit' '--handoff-test-ack-exit'
+          WaitFor 'ack-then-exit rollback' 60 { (Count $s.log (T @(0x5355,0x5B9E,0x4F8B,0x9501,0x5DF2,0x62FF,0x56DE))) -ge 1 }
+          if ($s.p.HasExited) { Lines $s.log | Select-Object -Last 20; throw "old resident quit although the new one died after answering" }
+          if ((Count $s.log (T @(0x56DE,0x8BDD,0x540E,0x53C8,0x9000,0x51FA,0x4E86))) -lt 1) { Lines $s.log | Select-Object -Last 20; throw "ack-then-exit not detected" }
+          Write-Host "ack-then-exit rollback OK"
+
+          # 5) 回滚时锁被第三方拿着：旧进程待命、不放也不再交接，第三方放手后才拿回锁
+          $s = Scenario 'holder' '--handoff-test-exit'
+          $holder = Start-Process powershell -PassThru -WindowStyle Hidden -ArgumentList '-NoProfile', '-Command', '$m = New-Object System.Threading.Mutex($false, ''Local\io.github.celestewynne0506-pixel.gpt-boot-animation''); while (-not $m.WaitOne(50)) {}; Start-Sleep 20; $m.ReleaseMutex()'
+          WaitFor 'standby while lock held elsewhere' 60 { (Count $s.log (T @(0x65E7,0x8FDB,0x7A0B,0x5148,0x5F85,0x547D))) -ge 1 }
+          $tries = Count $s.log (T @(0x91CD,0x542F,0x81EA,0x5DF1,0xFF08,0x4EA4,0x63A5))
+          $plays = Count $s.log (T @(0x68C0,0x6D4B,0x5230))
+          Start-Sleep 8
+          if ((Count $s.log (T @(0x5355,0x5B9E,0x4F8B,0x9501,0x5DF2,0x62FF,0x56DE))) -ge 1 -and -not $holder.HasExited) { throw "claimed the lock while the holder still had it" }
+          if ((Count $s.log (T @(0x91CD,0x542F,0x81EA,0x5DF1,0xFF08,0x4EA4,0x63A5))) -ne $tries) { throw "started another handoff while waiting for the lock" }
+          if ($s.p.HasExited) { throw "old resident quit while waiting" }
+          WaitFor 'regain after holder lets go' 60 { (Count $s.log (T @(0x5355,0x5B9E,0x4F8B,0x9501,0x5DF2,0x62FF,0x56DE))) -ge 1 }
+          if ($s.p.HasExited) { throw "old resident quit after regaining" }
+          Lines $s.log | Select-Object -Last 12
+          Write-Host "third-party holder OK"
+          Get-Process GPTBootAnimation -ErrorAction SilentlyContinue | Stop-Process -Force
+          Get-Process notepad -ErrorAction SilentlyContinue | Stop-Process -Force
       - name: 反复卡住后放弃重建、停在开屏最后一帧（--stall-test 4 --rebuild-give-up 3）
         run: |
           function T([int[]]$c) { [string]::Concat([char[]]$c) }

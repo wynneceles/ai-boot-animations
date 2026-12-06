@@ -2246,7 +2246,9 @@ namespace GPTBootAnimation
                 idleTimer.Start();
             }
 
+            bool handedOff = Program.HandoffId != null;
             Program.SignalHandoff(Has("--handoff-test-noack"));
+            if (handedOff && Has("--handoff-test-ack-exit")) { Log.W("（测试）回话后 0.3 秒退出"); Thread.Sleep(300); Environment.Exit(4); }
 
             if (testMode) RunTest();
             else
@@ -2382,52 +2384,56 @@ namespace GPTBootAnimation
             Log.W("空闲内存偏高（" + p + "MB，上限 " + limit + "MB），重启自己（交接 " + id + "，新进程 pid=" + child.Id + "）：" + a);
             if (!Program.ReleaseSingle()) { HandoffRollback(id, ready, child, false, "放不开单实例锁"); return; }
             var sw = Stopwatch.StartNew();
+            long ackAt = -1;
             var wait = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(200) };
             wait.Tick += delegate
             {
                 bool ok = false, exited = false;
                 try { ok = ready.WaitOne(0); } catch { }
                 try { exited = child.HasExited; } catch { exited = true; }
-                if (ok)
+                if (exited) // 已经退出的优先：哪怕它回过话，也不能把常驻交给一个没了的进程
                 {
+                    wait.Stop();
+                    HandoffRollback(id, ready, child, true, ok ? "新进程回话后又退出了" : "新进程没启动完就退出了");
+                }
+                else if (ok)
+                {
+                    if (ackAt < 0) { ackAt = sw.ElapsedMilliseconds; return; }
+                    if (sw.ElapsedMilliseconds - ackAt < 1000) return;     // 回话后再看它稳稳活过 1 秒才让位
                     wait.Stop(); ready.Dispose();
                     Log.W("交接 " + id + " 成功，旧进程退出");
                     Quit();
                 }
-                else if (exited) { wait.Stop(); HandoffRollback(id, ready, child, true, "新进程没启动完就退出了"); }
                 else if (sw.ElapsedMilliseconds > 15000) { wait.Stop(); HandoffRollback(id, ready, child, true, "新进程 15 秒没启动完"); }
             };
             wait.Start();
         }
 
-        /// 交接失败：结束新进程，拿回单实例锁继续常驻（released：之前放开过锁）。全程不阻塞界面
+        /// 交接失败：结束新进程，拿回单实例锁才恢复常驻（released：之前放开过锁）。全程不阻塞界面。
+        /// 拿回锁之前一直待命（handingOff 保持 true：不找 ChatGPT、不再交接、托盘入口不响应）；
+        /// 锁一直在别的进程手里（60 秒）就让位退出，不在没有单实例锁的情况下继续放
         void HandoffRollback(string id, EventWaitHandle ready, Process child, bool released, string why)
         {
-            Log.W("交接 " + id + " 失败：" + why + "，旧进程继续常驻");
+            Log.W("交接 " + id + " 失败：" + why + "，旧进程试着继续常驻");
             try { if (!child.HasExited) child.Kill(); } catch (Exception ex) { Log.W("结束没接上的新进程出错：" + ex.Message); }
             if (ready != null) { try { ready.Dispose(); } catch { } }
-            if (!released) { handingOff = false; return; }
+            if (!released) { handingOff = false; return; } // 锁一直在自己手里
             var sw = Stopwatch.StartNew();
+            bool waitLogged = false;
             var regain = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(200) };
             regain.Tick += delegate
             {
-                bool got = Program.TryReacquireSingle();
-                bool childGone = true;
-                try { childGone = child.HasExited; } catch { }
-                if (got) { regain.Stop(); handingOff = false; Log.W("交接 " + id + "：单实例锁已拿回"); return; }
-                if (sw.ElapsedMilliseconds < 5000) return;
+                if (Program.TryReacquireSingle())
+                {
+                    regain.Stop(); handingOff = false;
+                    Log.W("交接 " + id + "：单实例锁已拿回，继续常驻（等了 " + sw.ElapsedMilliseconds + " 毫秒）");
+                    return;
+                }
+                if (!waitLogged && sw.ElapsedMilliseconds > 3000) { waitLogged = true; Log.W("交接 " + id + "：单实例锁还在别的进程手里，旧进程先待命"); }
+                if (sw.ElapsedMilliseconds < 60000) return;
                 regain.Stop();
-                if (!childGone)
-                {
-                    // 新进程结束不掉、还拿着锁：它是唯一的实例了，旧进程退出，避免两个同时放
-                    Log.W("交接 " + id + "：新进程结束不掉且拿着单实例锁，旧进程退出");
-                    Quit();
-                }
-                else
-                {
-                    Log.W("交接 " + id + "：新进程已退出但锁拿不回来，没有单实例保护地继续常驻");
-                    handingOff = false;
-                }
+                Log.W("交接 " + id + "：60 秒都拿不回单实例锁，别的实例在跑，旧进程让位退出");
+                Quit();
             };
             regain.Start();
         }
@@ -2445,10 +2451,18 @@ namespace GPTBootAnimation
             return true;
         }
 
-        public void PreviewIntro() { StartOnCurrent(true); }
-        public void PreviewLoop() { StartOnCurrent(false); }
+        /// 正在交接 / 退出：托盘和设置的入口先不响应（新进程马上接手，或旧进程拿回锁后再用）
+        bool Busy(string what)
+        {
+            if (!handingOff && !quitting) return false;
+            Log.W("正在重启交接，先不处理：" + what);
+            return true;
+        }
+
+        public void PreviewIntro() { if (Busy("预览开屏")) return; StartOnCurrent(true); }
+        public void PreviewLoop() { if (Busy("开启循环背景")) return; StartOnCurrent(false); }
         public void StopShow() { if (show != null) show.Finish(true); }
-        public void ToggleLoopNow() { if (show != null && show.Playing) show.Finish(true); else PreviewLoop(); }
+        public void ToggleLoopNow() { if (Busy("开关循环背景")) return; if (show != null && show.Playing) show.Finish(true); else PreviewLoop(); }
         public void OpenConfig() { if (Dev.FreshConfig) return; Config.Save(); try { Process.Start("notepad.exe", "\"" + Config.FilePath + "\""); } catch { } }
 
         public void Update(Action<Config> change, object from)
@@ -2462,6 +2476,7 @@ namespace GPTBootAnimation
 
         public void OpenSettings()
         {
+            if (Busy("打开设置窗口")) return;
             Config = Config.Load();
             if (settings == null)
             {
@@ -2476,6 +2491,7 @@ namespace GPTBootAnimation
 
         public void Uninstall()
         {
+            if (Busy("卸载")) return;
             MessageBoxResult r;
             inDialog = true;
             try
@@ -2499,6 +2515,7 @@ namespace GPTBootAnimation
         /// 换渲染显卡：显卡是程序启动时定下的，所以写好设置后重启小程序。正在放的循环背景重启后接着放
         public void SetGpu(int pref)
         {
+            if (Busy("切换渲染显卡")) return;
             if (pref == GpuPref.Current()) return;
             MessageBoxResult r;
             inDialog = true;
