@@ -533,7 +533,7 @@ namespace GPTBootAnimation
         public static int RecycleEvery = 10;    // --recycle-every 圈：每放这么多圈，把后台待命的播放器换成新的（0 = 不换）
         public static double HeartbeatSec = 600; // --heartbeat 秒：循环背景每隔多久往日志里报一次平安
         public static double PerfSec = 0;       // --perf-log 秒：每隔这么久往日志里记一次 CPU / 内存（测性能用）
-        public static bool Reclaim = true;      // --no-reclaim：关掉播放器后不主动回收内存（只为对比测试）
+        public static bool Reclaim = false;     // --reclaim：关掉播放器后主动回收一次内存（诊断用，默认关：全量回收可能让画面卡一下）
         // --overlay-mode：浮层怎么做。hosted = 系统分层外壳窗口 + 里面嵌 WPF 画面（默认）；
         // perpixel = 老的 WPF 逐像素透明窗口（只为对比性能）；opaque = 完全不透明（只为测性能下限，画面不对）
         public static string OverlayMode = "hosted";
@@ -1229,6 +1229,7 @@ namespace GPTBootAnimation
             if (old == loopA) loopA = fresh; else loopB = fresh;
             DisposePlayer(old);
             standbyFails = 0;
+            if (Dev.PerfSec > 0) Log.W("待命播放器换新（第 " + standbyReplaces + " 次，已循环 " + laps + " 圈）");
         }
 
         void OnCandidateFailed(object s, ExceptionRoutedEventArgs e)
@@ -2071,11 +2072,12 @@ namespace GPTBootAnimation
             Dev.StandbyFailEvery = (int)ArgD("--standby-fail-test", Dev.StandbyFailEvery);
             Dev.HeartbeatSec = ArgD("--heartbeat", Dev.HeartbeatSec);
             Dev.PerfSec = ArgD("--perf-log", Dev.PerfSec);
-            if (Has("--no-reclaim")) Dev.Reclaim = false;
+            if (Has("--reclaim")) Dev.Reclaim = true;
             var om = Arg("--overlay-mode");
             if (om == "perpixel" || om == "hosted" || om == "opaque") Dev.OverlayMode = om;
             Log.W("启动 " + string.Join(" ", args) + "  程序目录 " + AppDomain.CurrentDomain.BaseDirectory + "  缩放模式 " + Program.DpiMode
-                + "  显卡渲染等级 " + (RenderCapability.Tier >> 16) + "  浮层 " + Dev.OverlayMode);
+                + "  显卡渲染等级 " + (RenderCapability.Tier >> 16) + "  浮层 " + Dev.OverlayMode
+                + "  换待命每 " + Dev.RecycleEvery + " 圈  主动回收 " + (Dev.Reclaim ? "开" : "关") + "  渲染 " + System.Windows.Media.RenderOptions.ProcessRenderMode);
             if (Dev.PerfSec > 0)
             {
                 Perf.Sample();
@@ -2423,6 +2425,8 @@ namespace GPTBootAnimation
         static int Run(string[] args)
         {
             GpuPref.Ensure();   // 要在 WPF 建立显卡渲染之前设好
+            // --software-only：WPF 画面改成纯软件渲染（诊断内存上涨用，视频解码是否仍走显卡由系统决定）
+            if (Array.IndexOf(args, "--software-only") >= 0) System.Windows.Media.RenderOptions.ProcessRenderMode = System.Windows.Interop.RenderMode.SoftwareOnly;
             bool test = Array.IndexOf(args, "--target-title") >= 0 || Array.IndexOf(args, "--render-subtitle") >= 0 || Array.IndexOf(args, "--bench") >= 0;
             Mutex mutex = null;
             EventWaitHandle showEvent = null;
