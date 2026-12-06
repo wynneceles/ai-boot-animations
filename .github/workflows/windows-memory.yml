@@ -4,7 +4,7 @@ name: windows-memory-test
 on:
   push:
     branches: [fix/windows-memory]
-    paths: ['codex/windows/**', '.github/workflows/windows-memory.yml']
+    paths: ['codex/windows/**', '.github/workflows/windows-memory.yml', '.github/memtest/**']
   workflow_dispatch:
     inputs:
       seconds:
@@ -34,42 +34,32 @@ jobs:
           Install-WindowsFeature Server-Media-Foundation | Format-List
       - name: 编译
         run: powershell -ExecutionPolicy Bypass -File codex\windows\build.ps1 -Out "$pwd\build"
-      - name: 内存对比
+      - name: 真机测试脚本自检（memtest.ps1，每组 30 秒）
         run: |
-          $secs = [int]'${{ github.event.inputs.seconds }}'
-          if ($secs -lt 60) { $secs = 240 }
-          # name, extra args
-          $cases = @(
-            @('r10-off', ' --no-reclaim'),
-            @('r10-on',  ''),
-            @('r2-off',  ' --recycle-every 2 --no-reclaim'),
-            @('r2-on',   ' --recycle-every 2'),
-            @('r0',      ' --recycle-every 0')
-          )
-          $sum = @()
-          foreach ($c in $cases) {
-            $np = Start-Process notepad -WindowStyle Maximized -PassThru
-            Start-Sleep 3
-            $app = Start-Process build\GPTBootAnimation.exe -PassThru -ArgumentList ("--target-title Notepad --play loop --exit-after " + ($secs + 20) + $c[1])
-            $rows = @()
-            for ($t = 20; $t -le $secs; $t += 20) {
-              Start-Sleep 20
-              $app.Refresh()
-              if ($app.HasExited) { $rows += "t=$t exited"; break }
-              $rows += ('t={0,3}s  private {1,5}MB  working {2,5}MB  handles {3}' -f $t, [int]($app.PrivateMemorySize64 / 1MB), [int]($app.WorkingSet64 / 1MB), $app.HandleCount)
-            }
-            $app | Wait-Process -Timeout 60 -ErrorAction SilentlyContinue; $app | Stop-Process -Force -ErrorAction SilentlyContinue
-            Stop-Process $np -Force -ErrorAction SilentlyContinue
-            Write-Host "===== $($c[0])"
-            $rows | ForEach-Object { Write-Host $_ }
-            $first = $rows | Where-Object { $_ -match 'private +(\d+)' } | Select-Object -First 2 | Select-Object -Last 1
-            $last = $rows | Where-Object { $_ -match 'private +(\d+)' } | Select-Object -Last 1
-            $f = [int]([regex]::Match($first, 'private +(\d+)').Groups[1].Value)
-            $l = [int]([regex]::Match($last, 'private +(\d+)').Groups[1].Value)
-            $sum += ('{0,-8} private at 40s {1,5}MB -> end {2,5}MB  (growth {3,5}MB)' -f $c[0], $f, $l, ($l - $f))
+          $root = "$pwd\mt"
+          New-Item -ItemType Directory -Force $root | Out-Null
+          Copy-Item build $root\build -Recurse
+          $code = Get-Content -Raw .github\memtest\memtest.ps1
+          $code = $code.Replace("`$MT_Root = 'D:\AIBA-memtest-1206'", "`$MT_Root = '$root'")
+          if (-not $code.Contains("`$MT_Root = '$root'")) { throw "root override did not apply" }
+          iex $code
+          foreach ($g in @('A', 'B', 'C', 'D')) { MemTest $g 30 }
+          Get-Content $root\result\summary.txt
+          $sum = @(Get-Content $root\result\summary.txt)
+          if ($sum.Count -ne 4) { throw "expected 4 summary lines" }
+          foreach ($g in @('A', 'B', 'C', 'D')) {
+            $rows = @(Get-Content "$root\result\$g.csv")
+            if ($rows.Count -lt 15) { throw "group $g has too few samples: $($rows.Count)" }
+            Write-Host "== $g"; $rows | Select-Object -First 3; $rows | Select-Object -Last 2
+            $lg = Get-Content "$root\result\$g-log.txt" -Encoding UTF8
+            $lg | Where-Object { $_ -match 'GPTBootAnimation|--target-title' } | Select-Object -First 1
           }
-          Write-Host "===== SUMMARY"
-          $sum | ForEach-Object { Write-Host $_ }
+          $c = Get-Content "$root\result\C-log.txt" -Encoding UTF8
+          if (-not ($c | Where-Object { $_.Contains('SoftwareOnly') })) { throw "group C did not run with SoftwareOnly" }
+          $d = Get-Content "$root\result\D-log.txt" -Encoding UTF8
+          # 「主动回收 开」
+          $on = [string]::Concat([char[]](0x4E3B,0x52A8,0x56DE,0x6536)) + ' ' + [string][char]0x5F00
+          if (-not ($d | Where-Object { $_.Contains($on) })) { throw "group D did not enable reclaim" }
       - name: 日志
         if: always()
         run: |
