@@ -51,7 +51,7 @@ jobs:
             WaitFor "$name resident start" 20 { (Count $log ' --resident-test') -ge 1 }
             Start-Sleep 3                                   # 常驻就绪之后才打开目标：开机时已经开着的目标按设计不补播
             $np = Start-Process notepad "`"$pwd\$title`"" -PassThru
-            WaitFor "$name intro on target" 30 { (Count $log 开始播放开屏动画) -ge 1 }
+            WaitFor "$name intro on target" 30 { (Count $log (T @(0x5F00,0x59CB,0x64AD,0x653E,0x5F00,0x5C4F,0x52A8,0x753B))) -ge 1 }
             Start-Sleep 32                                  # 开屏约 23 秒，再让循环至少放完一圈，收工后才算健康、能定基线
             if ($p.HasExited) { Lines $log; throw "$name resident exited early" }
             $np | Stop-Process -Force
@@ -63,15 +63,15 @@ jobs:
           $s = Scenario 'handoff' ''
           WaitFor 'old resident hands off' 60 { $s.p.HasExited }
           Lines $s.log | Select-Object -Last 30
-          foreach ($k in @(播放结束，, 收工后空闲, 空闲内存基线, 重启自己（交接, 重启接手成功, 成功，旧进程退出)) { if ((Count $s.log $k) -lt 1) { throw "missing log line: $k" } }
-          if ((Count $s.log 失败：) -or (Count $s.log 重启接手失败)) { throw "handoff reported a failure" }
+          foreach ($k in @((T @(0x64AD,0x653E,0x7ED3,0x675F,0xFF0C)), (T @(0x6536,0x5DE5,0x540E,0x7A7A,0x95F2)), (T @(0x7A7A,0x95F2,0x5185,0x5B58,0x57FA,0x7EBF)), (T @(0x91CD,0x542F,0x81EA,0x5DF1,0xFF08,0x4EA4,0x63A5)), (T @(0x91CD,0x542F,0x63A5,0x624B,0x6210,0x529F)), (T @(0x6210,0x529F,0xFF0C,0x65E7,0x8FDB,0x7A0B,0x9000,0x51FA)))) { if ((Count $s.log $k) -lt 1) { throw "missing log line: $k" } }
+          if ((Count $s.log (T @(0x5931,0x8D25,0xFF1A))) -or (Count $s.log (T @(0x91CD,0x542F,0x63A5,0x624B,0x5931,0x8D25)))) { throw "handoff reported a failure" }
           $procs = @(Get-Process GPTBootAnimation -ErrorAction SilentlyContinue)
           if ($procs.Count -ne 1) { throw "expected exactly 1 resident after handoff, got $($procs.Count)" }
           $p2 = $procs[0]
           if ($p2.Id -eq $s.p.Id) { throw "same pid after restart" }
-          $intros = Count $s.log 开始播放开屏动画
+          $intros = Count $s.log (T @(0x5F00,0x59CB,0x64AD,0x653E,0x5F00,0x5C4F,0x52A8,0x753B))
           $np2 = Start-Process notepad "`"$pwd\$($s.title)`"" -PassThru
-          WaitFor 'new resident plays the reopened target' 30 { (Count $s.log 开始播放开屏动画) -gt $intros }
+          WaitFor 'new resident plays the reopened target' 30 { (Count $s.log (T @(0x5F00,0x59CB,0x64AD,0x653E,0x5F00,0x5C4F,0x52A8,0x753B))) -gt $intros }
           # 第二次打开 = 单实例：马上退出、新常驻不受影响
           $dup = Start-Process $exe -PassThru -ArgumentList "$common --target-title $($s.title) --log-file `"$($s.log)`""
           if (-not $dup.WaitForExit(8000)) { $dup.Kill(); throw "second instance did not exit" }
@@ -82,10 +82,10 @@ jobs:
 
           # 2) 新进程拿到锁但不回话：旧进程 15 秒后结束它、拿回锁继续常驻；连续几次后被次数限制挡住
           $s = Scenario 'noack' '--handoff-test-noack'
-          WaitFor 'noack rollback' 90 { (Count $s.log 单实例锁已拿回) -ge 1 }
+          WaitFor 'noack rollback' 90 { (Count $s.log (T @(0x5355,0x5B9E,0x4F8B,0x9501,0x5DF2,0x62FF,0x56DE))) -ge 1 }
           if ($s.p.HasExited) { Lines $s.log | Select-Object -Last 30; throw "old resident quit although the new one never answered" }
-          if ((Count $s.log 没启动完) -lt 1) { throw "no timeout reason logged" }
-          WaitFor 'noack budget stop' 120 { (Count $s.log 这次先不重启) -ge 1 }
+          if ((Count $s.log (T @(0x6CA1,0x542F,0x52A8,0x5B8C))) -lt 1) { throw "no timeout reason logged" }
+          WaitFor 'noack budget stop' 120 { (Count $s.log (T @(0x8FD9,0x6B21,0x5148,0x4E0D,0x91CD,0x542F))) -ge 1 }
           Start-Sleep 3
           $procs = @(Get-Process GPTBootAnimation -ErrorAction SilentlyContinue)
           Lines $s.log | Select-Object -Last 20
@@ -94,9 +94,9 @@ jobs:
 
           # 3) 新进程一启动就退出：旧进程马上回滚
           $s = Scenario 'earlyexit' '--handoff-test-exit'
-          WaitFor 'early-exit rollback' 60 { (Count $s.log 单实例锁已拿回) -ge 1 }
+          WaitFor 'early-exit rollback' 60 { (Count $s.log (T @(0x5355,0x5B9E,0x4F8B,0x9501,0x5DF2,0x62FF,0x56DE))) -ge 1 }
           if ($s.p.HasExited) { throw "old resident quit after the new one exited" }
-          if ((Count $s.log 没启动完就退出了) -lt 1) { Lines $s.log | Select-Object -Last 20; throw "early exit not detected" }
+          if ((Count $s.log (T @(0x6CA1,0x542F,0x52A8,0x5B8C,0x5C31,0x9000,0x51FA,0x4E86))) -lt 1) { Lines $s.log | Select-Object -Last 20; throw "early exit not detected" }
           Write-Host "early-exit rollback OK"
           Get-Process GPTBootAnimation -ErrorAction SilentlyContinue | Stop-Process -Force
           Get-Process notepad -ErrorAction SilentlyContinue | Stop-Process -Force
