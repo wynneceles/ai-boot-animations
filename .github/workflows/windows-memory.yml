@@ -189,13 +189,13 @@ jobs:
           foreach ($n in @('storm-old', 'storm-new')) {
             $l = @($sum | Where-Object { $_ -match "^$n \[(DATA|INVALID)" })
             if ($l.Count -ne 1) { throw "missing $n line" }
-            if ($l[0] -match 'loop never started|no normal test end|ended after|only \d+ rebuilds') { throw "$n did not run as designed: $($l[0])" }
+            if ($l[0] -match 'loop never started|no normal test end|ended after|only \d+ rebuilds|exit code [^0]') { throw "$n did not run as designed: $($l[0])" }
             if ($l[0] -notmatch 'raw: \d+ \d+ \d+') { throw "$n has no raw memory curve" }
           }
           if (-not ($sum | Where-Object { $_ -match '^cycles \[DATA\]' })) { throw "cycles not DATA" }
           $rows = @($sum | Where-Object { $_ -match '^  c\d+: ' })
           if ($rows.Count -ne 2) { throw "expected 2 cycle rows" }
-          foreach ($r in $rows) { if ($r -match 'NA|\[') { throw "cycle row incomplete: $r" } }
+          foreach ($r in $rows) { if ($r -notmatch '^  c\d+: end \d+, idle\+20s \d+, idle end \d+, laps [1-9]' -or $r -match '\[') { throw "cycle row incomplete: $r" } }
           if (-not ($sum | Where-Object { $_ -match '^lock \[INVALID\]' })) { throw "lock without anyone locking must be INVALID" }
           $mark = T @(0x91CD,0x5EFA,0x524D,0x79C1,0x6709)
           $oldLog = Get-ChildItem "$VT_Out\storm-old-*\log.txt" | Select-Object -First 1
