@@ -55,6 +55,7 @@ function VT-Handoff {
   Start-Sleep 35
   VT-CloseTarget $t
   $ok = VT-WaitFor 60 { $p1.HasExited }
+  $null = VT-WaitFor 10 { @(VT-Running | Where-Object { $_.Path -like "$VT_Root\*" }).Count -eq 1 }   # the old one may linger in the process list for a moment
   $procs = @(VT-Running | Where-Object { $_.Path -like "$VT_Root\*" })
   $res = 'OK'; $why = @()
   if (-not $ok) { $res = 'FAIL'; $why += 'old process did not hand off within 60 s' }

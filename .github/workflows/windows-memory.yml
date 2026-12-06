@@ -65,8 +65,10 @@ jobs:
           Lines $s.log | Select-Object -Last 30
           foreach ($k in @((T @(0x64AD,0x653E,0x7ED3,0x675F,0xFF0C)), (T @(0x6536,0x5DE5,0x540E,0x7A7A,0x95F2)), (T @(0x7A7A,0x95F2,0x5185,0x5B58,0x57FA,0x7EBF)), (T @(0x91CD,0x542F,0x81EA,0x5DF1,0xFF08,0x4EA4,0x63A5)), (T @(0x91CD,0x542F,0x63A5,0x624B,0x6210,0x529F)), (T @(0x6210,0x529F,0xFF0C,0x65E7,0x8FDB,0x7A0B,0x9000,0x51FA)))) { if ((Count $s.log $k) -lt 1) { throw "missing log line: $k" } }
           if ((Count $s.log (T @(0x5931,0x8D25,0xFF1A))) -or (Count $s.log (T @(0x91CD,0x542F,0x63A5,0x624B,0x5931,0x8D25)))) { throw "handoff reported a failure" }
+          # 旧进程刚退出时进程表里可能还挂一下：最多等 10 秒变成只剩一个
+          $null = WaitFor 'one resident left' 10 { @(Get-Process GPTBootAnimation -ErrorAction SilentlyContinue).Count -eq 1 }
           $procs = @(Get-Process GPTBootAnimation -ErrorAction SilentlyContinue)
-          if ($procs.Count -ne 1) { throw "expected exactly 1 resident after handoff, got $($procs.Count)" }
+          if ($procs.Count -ne 1) { throw "expected exactly 1 resident after handoff, got $($procs.Count): $(($procs | ForEach-Object { "$($_.Id) exited=$($_.HasExited)" }) -join ', ')" }
           $p2 = $procs[0]
           if ($p2.Id -eq $s.p.Id) { throw "same pid after restart" }
           $intros = Count $s.log (T @(0x5F00,0x59CB,0x64AD,0x653E,0x5F00,0x5C4F,0x52A8,0x753B))
