@@ -6,7 +6,7 @@ $ErrorActionPreference = 'Stop'
 $ProgressPreference = 'SilentlyContinue'
 [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
 # Shares the repo with the Claude version (which owns releases/latest), so pin the DeepSeek tag here. Bump together with deepseek/web-install.sh.
-$tag = 'deepseek-v1.1.0'
+$tag = 'deepseek-v1.2.0'
 $url = "https://github.com/wynneceles/ai-boot-animations/releases/download/$tag/DeepSeekBootAnimation-Windows.zip"
 if ($env:AGBA_ZIP_URL) { $url = $env:AGBA_ZIP_URL }
 function Test-Writable([string]$p) {
@@ -22,7 +22,7 @@ if (-not $dir) {
 $tmp = Join-Path $dir ('.agba-' + [guid]::NewGuid().ToString('N'))
 if (-not (Test-Writable $tmp)) { $tmp = Join-Path $env:TEMP ('agba-' + [guid]::NewGuid().ToString('N')); New-Item -ItemType Directory -Force -Path $tmp | Out-Null }
 try {
-  Write-Host "Downloading DeepSeek Boot Animation (~33 MB) -> $dir ..."
+  Write-Host "Downloading DeepSeek Boot Animation (~35 MB) -> $dir ..."
   Invoke-WebRequest -UseBasicParsing -Uri $url -OutFile "$tmp\pkg.zip"
   Expand-Archive -Path "$tmp\pkg.zip" -DestinationPath "$tmp\pkg" -Force
   $inst = "$tmp\pkg\DeepSeekBootAnimation-Windows\install.ps1"
