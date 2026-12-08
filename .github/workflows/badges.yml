@@ -1,0 +1,68 @@
+# README 徽章数据：shields 直接查 GitHub 时（版本号要查最新 release、总下载量要翻全部 release）太慢，
+# GitHub 图片代理 4 秒就放弃，徽章显示成裂图。这里定时把数字算好写进 badges 分支，
+# README 用 shields 的 endpoint 徽章读这份 JSON，就不用现场翻 release 了。
+name: badges
+on:
+  schedule:
+    - cron: '17 */6 * * *'
+  release:
+    types: [published, edited, deleted]
+  workflow_dispatch:
+permissions:
+  contents: write
+concurrency:
+  group: badges
+  cancel-in-progress: false
+jobs:
+  update:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    env:
+      GH_TOKEN: ${{ github.token }}
+      REPO: ${{ github.repository }}
+    steps:
+      - name: 算版本号和总下载量
+        run: |
+          set -euo pipefail
+          mkdir -p out
+          tag=$(gh api "repos/$REPO/releases/latest" -q .tag_name)
+          total=$(gh api --paginate "repos/$REPO/releases?per_page=100" -q '.[].assets[].download_count' | awk '{s+=$1} END {print s+0}')
+          python3 - "$tag" "$total" <<'EOF'
+          import json, sys
+          tag, total = sys.argv[1], int(sys.argv[2])
+          def metric(n):
+              for limit, suffix in ((1e9, 'G'), (1e6, 'M'), (1e3, 'k')):
+                  if n >= limit:
+                      v = n / limit
+                      s = f'{v:.1f}' if v < 100 else f'{v:.0f}'
+                      return s.rstrip('0').rstrip('.') + suffix
+              return str(n)
+          badges = {
+              'release.json': {'schemaVersion': 1, 'label': 'release', 'message': tag, 'color': 'blue'},
+              'downloads.json': {'schemaVersion': 1, 'label': 'downloads', 'message': metric(total), 'color': 'blueviolet'},
+          }
+          for name, data in badges.items():
+              with open(f'out/{name}', 'w') as f:
+                  json.dump(data, f, ensure_ascii=False)
+              print(name, data['message'])
+          EOF
+      - name: 写进 badges 分支（只追加提交，不强推）
+        run: |
+          set -euo pipefail
+          git init -q work && cd work
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git remote add origin "https://x-access-token:${GH_TOKEN}@github.com/${REPO}.git"
+          if git fetch -q --depth 1 origin badges; then
+            git checkout -q -b badges FETCH_HEAD
+          else
+            git checkout -q --orphan badges
+          fi
+          cp ../out/*.json .
+          git add release.json downloads.json
+          if git diff --cached --quiet; then
+            echo '数字没变，不提交'
+            exit 0
+          fi
+          git commit -q -m "badges: $(jq -r .message release.json), $(jq -r .message downloads.json) downloads"
+          git push -q origin badges
