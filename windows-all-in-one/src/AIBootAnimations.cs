@@ -3077,9 +3077,9 @@ namespace AIBootAnimations
                 "切换渲染显卡", MessageBoxButton.OKCancel, MessageBoxImage.Question);
             if (r != MessageBoxResult.OK) { if (win != null) win.Refresh(); return; }
             if (!GpuPref.Set(pref)) { MessageBox.Show("没改成，详情见日志。", "切换渲染显卡"); return; }
-            string r = ResumeArgs(false);
+            string resumeArgs = ResumeArgs(false);
             string a = "--restart-after " + Process.GetCurrentProcess().Id
-                + (r.Length > 0 ? " " + r : "")
+                + (resumeArgs.Length > 0 ? " " + resumeArgs : "")
                 + (win != null && win.IsVisible ? " --settings" : "");
             try
             {
