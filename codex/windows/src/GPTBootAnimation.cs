@@ -667,6 +667,7 @@ namespace GPTBootAnimation
         bool introClosing;           // 开屏播放器已经在淡出 / 已经关掉
         // ── 开屏起步：先静音打开、停在第一帧，解码器准备好了再出声、淡入（以前一开始就淡到黑底，画面没出来时只有声音、黑两秒）──
         bool introPrimed;            // 开屏已经正式开始放（出声、淡入）
+        bool introShown;             // 开屏真的起播过（有画面可以盖着）
         long introOpenedMs = -1, introDeadlineMs;
         // 开屏时循环播放器晚点再建：一启动就同时打开三个视频，正赶上目标程序自己也在启动，最容易卡、黑屏
         public const double LoopCreateAfterSec = 2.0;
@@ -702,7 +703,7 @@ namespace GPTBootAnimation
                     try { intro.Pause(); intro.Position = TimeSpan.Zero; introOpenedMs = clock.ElapsedMilliseconds; }
                     catch (Exception ex) { Log.W("开屏停第一帧失败：" + ex.Message); introOpenedMs = clock.ElapsedMilliseconds; }
                 };
-                intro.MediaFailed += delegate { if (!introPrimed) disp.BeginInvoke(new Action(delegate { IntroBroken("开屏视频打不开"); })); };
+                intro.MediaFailed += delegate { if (!introGone) disp.BeginInvoke(new Action(delegate { IntroBroken("开屏视频播不了"); })); };
                 Panel.SetZIndex(intro, 2);
                 grid.Children.Add(intro);
                 intro.MediaEnded += delegate { IntroEnded(); };
@@ -953,6 +954,7 @@ namespace GPTBootAnimation
             if (introGone || (phase != Phase.Intro && phase != Phase.Revealed)) return; // 已经跳过 / 正在收掉
             intro.IsMuted = false; intro.Volume = config.IntroVolume;
             intro.Play();
+            introShown = true;
             RampAlpha(1, 0.3, null);
             Log.W("开始播放开屏动画（" + how + "）");
         }
@@ -960,12 +962,12 @@ namespace GPTBootAnimation
         /// 开屏播不了：不再盖着黑底干等，按设置直接进背景（静态 / 循环）或收掉，跟点了「跳过」一样
         void IntroBroken(string why)
         {
-            if (introPrimed || phase != Phase.Intro) return;
-            Log.W(why + "，跳过开屏");
-            SkipIntro();
+            if (introGone || introClosing) return;
+            if (phase == Phase.Intro) { Log.W(why + "，跳过开屏"); SkipIntro(); }
+            else if (phase == Phase.Revealed) { Log.W(why + "（已透出），当作开屏放完"); IntroEnded(); } // 开屏尾巴坏了：按放完处理，进静态 / 循环或淡出
         }
 
-        /// 开着静态背景且最后一帧图能用（只看文件，不解码）。用来决定：要不要建循环播放器、关了循环背景时还留不留背景
+        /// 开着静态背景且最后一帧图能用（真解一次，成功的记住）。用来决定：要不要建循环播放器、关了循环背景时还留不留背景
         static bool StillUsable()
         {
             string png = Asset("intro-last.png"), mp4 = Asset("intro.mp4");
@@ -976,23 +978,29 @@ namespace GPTBootAnimation
                 string key = png + "|" + File.GetLastWriteTimeUtc(png).Ticks;
                 lock (stillChecked)
                 {
+                    DateTime failedAt;
+                    if (stillChecked.TryGetValue(key, out failedAt))
+                    {
+                        if (failedAt == DateTime.MinValue) return true;                    // 解成功过
+                        if ((DateTime.UtcNow - failedAt).TotalSeconds < 10) return false; // 刚失败过（比如被别的程序占着），过会儿再试
+                    }
                     bool ok;
-                    if (stillChecked.TryGetValue(key, out ok)) return ok;
                     try
                     {
                         var b = new BitmapImage();
-                        b.BeginInit(); b.CacheOption = BitmapCacheOption.OnLoad; b.UriSource = new Uri(png, UriKind.Absolute); b.EndInit();
+                        b.BeginInit(); b.CacheOption = BitmapCacheOption.OnLoad; b.CreateOptions = BitmapCreateOptions.IgnoreImageCache;
+                        b.UriSource = new Uri(png, UriKind.Absolute); b.EndInit();
                         ok = b.PixelWidth > 0;
                     }
                     catch { ok = false; }
-                    stillChecked[key] = ok;
+                    stillChecked[key] = ok ? DateTime.MinValue : DateTime.UtcNow;
                     return ok;
                 }
             }
             catch { return false; }
         }
 
-        static readonly Dictionary<string, bool> stillChecked = new Dictionary<string, bool>();
+        static readonly Dictionary<string, DateTime> stillChecked = new Dictionary<string, DateTime>(); // MinValue = 解成功；其余 = 上次失败时间
 
         /// 开屏之后还留不留背景：开着循环背景，或者开着静态背景且图能用（#关了循环、只开静态背景的人以前开屏完就什么都没了）
         public static bool KeepsBackground(Config c) { return c.LoopBackground || (c.StaticBackground && StillUsable()); }
@@ -1012,7 +1020,7 @@ namespace GPTBootAnimation
                 else
                 {
                     var b = new BitmapImage();
-                    b.BeginInit(); b.CacheOption = BitmapCacheOption.OnLoad; b.UriSource = new Uri(png, UriKind.Absolute); b.EndInit();
+                    b.BeginInit(); b.CacheOption = BitmapCacheOption.OnLoad; b.CreateOptions = BitmapCreateOptions.IgnoreImageCache; b.UriSource = new Uri(png, UriKind.Absolute); b.EndInit();
                     b.Freeze();
                     return b;
                 }
@@ -1805,6 +1813,8 @@ namespace GPTBootAnimation
                 // 开屏头两秒就点了跳过，循环播放器还没建：现建，开屏先盖着（声音照样淡出），循环段动起来再撤开屏，不露空
                 EnsureLoops(); loopA.Play(); activeLoop = loopA;
                 introGone = true;
+                // 开屏一帧都没放出来（打不开 / 还在等第一帧）：没有画面可盖，外壳是黑底，等循环出了帧再淡入
+                if (!introShown && !Dev.PerPixel) { waitFrame = true; ApplyAlpha(true); }
                 RampVolume(0, 0.9);
                 BeginSwap(intro, loopA);
                 Reveal(true);
