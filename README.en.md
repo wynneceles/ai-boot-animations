@@ -182,7 +182,7 @@ Once installed, a small star ✨ stays in the menu bar (or the bottom-right syst
 - **Freeze background on the last intro frame (「背景停在开屏最后一帧」)**: after the intro, the background freezes into a still image instead of playing the loop video, saving power (off by default)
 - **Intro volume (「开屏音量」)**: scales proportionally with system volume, and automatically mutes when the system is muted
 - **Now, on the Claude window (「现在，在 Claude 窗口上」)**: immediately play the intro once / turn on loop background / turn off
-- **Rendering GPU (「渲染显卡」)** (Windows dual-GPU machines only): Let Windows decide (「让 Windows 决定」) / Power saving (iGPU) (「省电（核显）」) / High performance (dGPU) (「高性能（独显）」). Which is more power-efficient or smoother varies by machine; the helper restarts automatically after you select an option
+- **Rendering GPU (「渲染显卡」)** (Windows dual-GPU machines only): Let Windows decide (「让 Windows 决定」, default) / Power saving (iGPU) (「省电（核显）」) / High performance (dGPU) (「高性能（独显）」). Which is more power-efficient or smoother varies by machine; the helper restarts automatically after you select an option
 - **Settings window, config file, uninstall**
 
 <p align="center">

@@ -148,7 +148,7 @@ namespace ClaudeBootAnimation
     // ───────────────────────── 日志 ─────────────────────────
 
     /// 双显卡笔记本上 Windows 默认让新程序用核显，播 4K 视频会掉帧。
-    /// 启动时检查有没有两块以上显卡：有，就在「设置 → 系统 → 显示 → 图形」里把本程序设为「高性能」（等同用户手动去选）。
+    /// 现在默认不替用户选（让 Windows 决定）；旧版自动写的「高性能」会清掉一次，用户自己选过的不动。
     /// 用户自己在那里选过（不管选了什么）就不再动；只有一块显卡什么都不做。卸载时 uninstall.ps1 会删掉这一项。
     /// 双显卡机器差别很大（有的屏幕接在核显上，独显画完还要再搬一道，反而更费 CPU，#9），
     /// 所以托盘菜单和设置窗口里可以自己选「让 Windows 决定 / 省电 / 高性能」，选完自动重启小程序生效。
@@ -164,11 +164,20 @@ namespace ClaudeBootAnimation
                 {
                     if (k == null) return;
                     var cur = k.GetValue(exe) as string;
-                    if (cur != null) { Log.W("显卡偏好已有设置（" + cur + "），不改动"); return; }
-                    var gpus = ListGpus(); GpuPref.gpus = gpus;
-                    if (gpus.Count < 2) { Log.W("显卡：" + (gpus.Count == 0 ? "未识别" : string.Join("、", gpus)) + "，不用切换独显"); return; }
-                    k.SetValue(exe, "GpuPreference=2;", RegistryValueKind.String);
-                    Log.W("检测到多块显卡（" + string.Join("、", gpus) + "），已设为用高性能显卡渲染");
+                    // 以前检测到两块显卡就自动设成「高性能（独显）」。可很多游戏本的笔记本屏接在核显上，独显画完每一帧还要搬给核显，
+                    // 反而更卡（开屏一顿一顿、目标程序一忙就掉帧）；视频只有 1080p，核显完全播得动。现在默认交给 Windows 决定。
+                    // 旧版自动写的那条「独显」清掉一次（用户自己在菜单里选过的不动；选过的记号由 Set 写）
+                    string done = Path.Combine(Config.Dir, "gpu-default-windows"), chosen = Path.Combine(Config.Dir, "gpu-user-chosen");
+                    if (!File.Exists(done))
+                    {
+                        if (cur == "GpuPreference=2;" && !File.Exists(chosen))
+                        {
+                            k.DeleteValue(exe, false); cur = null;
+                            Log.W("旧版自动设成了独显渲染，改回让 Windows 决定（想用独显可以在菜单「渲染显卡」里选）");
+                        }
+                        try { Directory.CreateDirectory(Config.Dir); File.WriteAllText(done, "1"); } catch { }
+                    }
+                    Log.W("渲染显卡：" + (cur == null ? "让 Windows 决定（默认）" : cur));
                 }
             }
             catch (Exception ex) { Log.W("独显设置失败：" + ex.Message); }
@@ -183,7 +192,7 @@ namespace ClaudeBootAnimation
                 using (var k = Registry.CurrentUser.OpenSubKey(Key))
                 {
                     var cur = k == null ? null : k.GetValue(exe) as string;
-                    if (cur == null) return -1;
+                    if (cur == null) return 0;   // 没设过 = 让 Windows 决定
                     var m = System.Text.RegularExpressions.Regex.Match(cur, @"GpuPreference=(\d)");
                     return m.Success ? int.Parse(m.Groups[1].Value) : -1;
                 }
@@ -202,6 +211,7 @@ namespace ClaudeBootAnimation
                     if (k == null) return false;
                     k.SetValue(exe, "GpuPreference=" + pref + ";", RegistryValueKind.String);
                 }
+                try { Directory.CreateDirectory(Config.Dir); File.WriteAllText(Path.Combine(Config.Dir, "gpu-user-chosen"), "1"); } catch { } // 用户自己选过，以后不替用户改
                 Log.W("渲染显卡改为：" + Name(pref));
                 return true;
             }
