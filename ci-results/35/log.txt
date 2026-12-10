@@ -1,0 +1,3 @@
+﻿2026-12-10 10:48:32.012 显卡：未识别，不用切换独显
+2026-12-10 10:48:32.055 启动 --render-subtitle D:\a\ai-boot-animations\ai-boot-animations\claude\docs\preview.jpg D:\a\ai-boot-animations\ai-boot-animations\out\sub1.png 1  程序目录 D:\a\ai-boot-animations\ai-boot-animations\build\  缩放模式 每块屏单独缩放 V2（之前=0）  显卡渲染等级 2  浮层 hosted
+2026-12-10 10:48:32.802 字幕渲染到 D:\a\ai-boot-animations\ai-boot-animations\out\sub1.png  字体=./#Libre Bodoni
