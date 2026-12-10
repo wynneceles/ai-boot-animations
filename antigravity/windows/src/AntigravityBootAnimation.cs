@@ -699,9 +699,10 @@ namespace AntigravityBootAnimation
                 intro.MediaOpened += delegate
                 {
                     if (introPrimed || introOpenedMs >= 0) return;
-                    introOpenedMs = clock.ElapsedMilliseconds;
-                    try { intro.Pause(); intro.Position = TimeSpan.Zero; } catch { }
+                    try { intro.Pause(); intro.Position = TimeSpan.Zero; introOpenedMs = clock.ElapsedMilliseconds; }
+                    catch (Exception ex) { Log.W("开屏停第一帧失败：" + ex.Message); introOpenedMs = clock.ElapsedMilliseconds; }
                 };
+                intro.MediaFailed += delegate { if (!introPrimed) disp.BeginInvoke(new Action(delegate { IntroBroken("开屏视频打不开"); })); };
                 Panel.SetZIndex(intro, 2);
                 grid.Children.Add(intro);
                 intro.MediaEnded += delegate { IntroEnded(); };
@@ -785,7 +786,7 @@ namespace AntigravityBootAnimation
             if (withIntro)
             {
                 intro.Play(); // 静音打开，打开后停在第一帧；Tick 里等第一帧准备好再 StartIntro
-                introDeadlineMs = clock.ElapsedMilliseconds + 1500;
+                introDeadlineMs = clock.ElapsedMilliseconds + 4000;
                 Log.W("打开开屏动画，窗口 " + Target.Hwnd + " " + RectStr(lastRect));
             }
             else
@@ -949,23 +950,49 @@ namespace AntigravityBootAnimation
         {
             if (introPrimed || intro == null) return;
             introPrimed = true;
-            if (phase != Phase.Intro || introGone) return; // 已经跳过
+            if (introGone || (phase != Phase.Intro && phase != Phase.Revealed)) return; // 已经跳过 / 正在收掉
             intro.IsMuted = false; intro.Volume = config.IntroVolume;
             intro.Play();
             RampAlpha(1, 0.3, null);
             Log.W("开始播放开屏动画（" + how + "）");
         }
 
+        /// 开屏播不了：不再盖着黑底干等，按设置直接进背景（静态 / 循环）或收掉，跟点了「跳过」一样
+        void IntroBroken(string why)
+        {
+            if (introPrimed || phase != Phase.Intro) return;
+            Log.W(why + "，跳过开屏");
+            SkipIntro();
+        }
+
         /// 开着静态背景且最后一帧图能用（只看文件，不解码）。用来决定：要不要建循环播放器、关了循环背景时还留不留背景
         static bool StillUsable()
         {
+            string png = Asset("intro-last.png"), mp4 = Asset("intro.mp4");
             try
             {
-                string png = Asset("intro-last.png"), mp4 = Asset("intro.mp4");
-                return File.Exists(png) && !(File.Exists(mp4) && File.GetLastWriteTimeUtc(mp4) > File.GetLastWriteTimeUtc(png).AddSeconds(2));
+                if (!File.Exists(png) || (File.Exists(mp4) && File.GetLastWriteTimeUtc(mp4) > File.GetLastWriteTimeUtc(png).AddSeconds(2))) return false;
+                // 文件在、时间对还不够，坏图解不出来也算用不了；解一次按「路径 + 修改时间」记住，不重复解
+                string key = png + "|" + File.GetLastWriteTimeUtc(png).Ticks;
+                lock (stillChecked)
+                {
+                    bool ok;
+                    if (stillChecked.TryGetValue(key, out ok)) return ok;
+                    try
+                    {
+                        var b = new BitmapImage();
+                        b.BeginInit(); b.CacheOption = BitmapCacheOption.OnLoad; b.UriSource = new Uri(png, UriKind.Absolute); b.EndInit();
+                        ok = b.PixelWidth > 0;
+                    }
+                    catch { ok = false; }
+                    stillChecked[key] = ok;
+                    return ok;
+                }
             }
             catch { return false; }
         }
+
+        static readonly Dictionary<string, bool> stillChecked = new Dictionary<string, bool>();
 
         /// 开屏之后还留不留背景：开着循环背景，或者开着静态背景且图能用（#关了循环、只开静态背景的人以前开屏完就什么都没了）
         public static bool KeepsBackground(Config c) { return c.LoopBackground || (c.StaticBackground && StillUsable()); }
@@ -1151,6 +1178,7 @@ namespace AntigravityBootAnimation
         void CheckSwap()
         {
             if (swapFrom == null) return;
+            if (paused) { swapT0 = DateTime.Now; return; } // 暂停着进度不会走，别催也别撤，继续后重新计时
             if (swapTo.Position.TotalSeconds > (swapFrom == intro ? 0.15 : 0.06)) { FinishSwap(); return; }
             if (!swapKicked && (DateTime.Now - swapT0).TotalSeconds > 1.5)
             {
@@ -1170,7 +1198,7 @@ namespace AntigravityBootAnimation
                 var iv = intro;
                 introClosing = true;
                 var fade = new DoubleAnimation(0, TimeSpan.FromSeconds(0.25));
-                fade.Completed += delegate { iv.Visibility = Visibility.Collapsed; iv.Stop(); iv.Close(); };
+                fade.Completed += delegate { iv.Visibility = Visibility.Collapsed; try { iv.Stop(); iv.Close(); } catch { } }; // 开屏打不开时关它也可能报错
                 iv.BeginAnimation(UIElement.OpacityProperty, fade);
                 return;
             }
@@ -1305,7 +1333,6 @@ namespace AntigravityBootAnimation
             double p = -1;
             try { if (activeLoop != null) p = activeLoop.Position.TotalSeconds; } catch { }
             Log.W("循环背景自动恢复（" + why + "）：第 " + recoveries + " 次，已循环 " + laps + " 圈，当时进度 " + p.ToString("0.00", CultureInfo.InvariantCulture) + " 秒");
-            if (swapFrom != null && swapFrom == intro) FinishSwap(); // 开屏还盖着就收掉
             // 正在接缝的话，屏幕上看到的是还盖着的旧播放器，留它盖着；
             // 上一次重建的新播放器还没动起来、旧画面还盖着的话，屏幕上看到的是那个旧画面，继续让它盖着
             var old = retiring != null ? retiring : swapFrom != null ? swapFrom : activeLoop;
@@ -1316,6 +1343,7 @@ namespace AntigravityBootAnimation
             if (loopB != old) DisposePlayer(loopB);
             if (old != null)
             {
+                if (old == intro) introClosing = true; // 开屏还盖着：让它当旧画面继续盖，新循环动起来再淡出关掉
                 old.MediaEnded -= OnLoopEnded; old.MediaFailed -= OnLoopFailed;
                 Panel.SetZIndex(old, 3);
                 retiring = old; retireT0 = now;
@@ -1397,7 +1425,7 @@ namespace AntigravityBootAnimation
 
         void IntroEnded()
         {
-            if (introGone) return;
+            if (introGone || phase == Phase.Done || phase == Phase.Ending) return;
             introGone = true;
             // 静态背景：不接循环段，最后一帧原样停住，静态图盖上去（和开屏最后一帧是同一张画面，看不出切换）
             BitmapSource img = config.StaticBackground && (phase == Phase.Intro || phase == Phase.Revealed) ? LoadStill() : null;
@@ -1460,15 +1488,16 @@ namespace AntigravityBootAnimation
             if (!introPrimed && intro != null && !introGone)
             {
                 if (introOpenedMs >= 0 && now - introOpenedMs >= 120) StartIntro("第一帧已就绪");
-                else if (now >= introDeadlineMs) StartIntro(introOpenedMs >= 0 ? "第一帧已就绪" : "1.5 秒还没打开，直接放");
+                else if (introOpenedMs < 0 && now >= introDeadlineMs) IntroBroken("开屏视频 4 秒还没打开");
             }
             if (!introGone && intro != null)
             {
                 double t = intro.Position.TotalSeconds;
                 // 开屏放稳了再建循环播放器；开着静态背景（图能用）就不建，开屏放完直接定格
-                if (loopA == null && introPrimed && t >= LoopCreateAfterSec && !isStatic && !(config.StaticBackground && StillUsable())) EnsureLoops();
-                if (phase == Phase.Intro && t >= config.FadeStartSeconds) Reveal(false);
-                UpdateSubtitle(t);
+                if (loopA == null && introPrimed && t >= LoopCreateAfterSec && config.LoopBackground && (phase == Phase.Intro || phase == Phase.Revealed)
+                    && !isStatic && !(config.StaticBackground && StillUsable())) EnsureLoops();
+                if (introPrimed && phase == Phase.Intro && t >= config.FadeStartSeconds) Reveal(false); // 正式起播前不透出（fadeStartSeconds 设成 0 也不会卡在预热）
+                if (introPrimed) UpdateSubtitle(t);
             }
             if (waitFrame)
             {
@@ -1787,7 +1816,7 @@ namespace AntigravityBootAnimation
             var fade = new DoubleAnimation(0, TimeSpan.FromSeconds(0.9)) { EasingFunction = new SineEase { EasingMode = EasingMode.EaseInOut } };
             var iv = intro;
             introClosing = true;
-            fade.Completed += delegate { iv.Visibility = Visibility.Collapsed; iv.Stop(); iv.Close(); };
+            fade.Completed += delegate { iv.Visibility = Visibility.Collapsed; try { iv.Stop(); iv.Close(); } catch { } }; // 开屏打不开时关它也可能报错
             intro.BeginAnimation(UIElement.OpacityProperty, fade);
             RampVolume(0, 0.9); // 开屏音效随画面一起淡出
             Reveal(true);
@@ -1937,7 +1966,7 @@ namespace AntigravityBootAnimation
             if (want == paused) return;
             if (want)
             {
-                if (swapFrom != null) FinishSwap();   // 正在接缝：先接完
+                if (swapFrom != null && swapFrom != intro) FinishSwap();   // 正在接缝：先接完（开屏还盖着等循环出帧时留它盖着，继续后再撤）
                 if (handTo != null) { handTo.Pause(); handTo.Position = TimeSpan.Zero; handFrom = null; handTo = null; } // 正在重叠交接：新的退回待命
                 foreach (var m in new[] { intro, loopA, loopB, retiring }) // retiring：重建时还盖在最上面的旧画面（只有手动暂停会赶上它，自动暂停等重建完）
                     if (m != null) { try { m.Pause(); } catch { } }
