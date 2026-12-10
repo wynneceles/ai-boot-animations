@@ -5,10 +5,16 @@
 #       ./release.sh aio-win-v1.0.0  打包并用 gh 发布这个版本（标成「不是最新」）
 set -e
 cd "${0:A:h}"
+# 发版时核对源码里的版本号（src/AIBootAnimations.cs 的 AppInfo.Version）和 tag 一致：托盘「检查更新」拿它判断要不要更新，
+# 还会核对新包编出来的 exe 版本号和 tag 一样，对不上就装不上
+if [[ -n "$1" ]]; then
+  WVER=$(sed -nE 's/.*public const string Version = "([0-9]+\.[0-9]+\.[0-9]+)".*/\1/p' src/AIBootAnimations.cs | head -1)
+  [[ "$1" == "aio-win-v$WVER" ]] || { echo "源码里的版本号是 ${WVER:-（没找到）}，和 $1 对不上：先改 src/AIBootAnimations.cs 里的 AppInfo.Version"; exit 1; }
+fi
 ROOT=..
 OUT=build/release/AIBootAnimations-Windows
 rm -rf build/release build/AIBootAnimations-Windows.zip; mkdir -p "$OUT/assets"
-cp -R src build.ps1 install.ps1 uninstall.ps1 README.md "$OUT/"
+cp -R src build.ps1 install.ps1 uninstall.ps1 update.ps1 README.md "$OUT/"
 cp "$ROOT/LICENSE" "$OUT/"
 cp -R assets/fonts "$OUT/assets/"
 # 合并版的应用名 → 仓库里单独版的目录（素材原件在 <目录>/assets/）

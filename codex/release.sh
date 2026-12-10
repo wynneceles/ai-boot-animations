@@ -4,6 +4,13 @@
 #       ./release.sh gpt-v1.0.0 打包并用 gh 发布这个版本
 set -e
 cd "${0:A:h}"
+# 发版时核对 Windows 版源码里的版本号（windows/src/*BootAnimation.cs 的 AppInfo.Version）和 tag 一致：
+# 托盘「检查更新」拿它判断要不要更新，还会核对新包编出来的 exe 版本号和 tag 一样，对不上就装不上。
+# 每次发版都要改（哪怕只改了 Mac）：只改 Mac 的发布说明里不写 Windows 段，Windows 用户不会被提示更新
+if [[ -n "$1" ]]; then
+  WVER=$(sed -nE 's/.*public const string Version = "([0-9]+\.[0-9]+\.[0-9]+)".*/\1/p' windows/src/*BootAnimation.cs | head -1)
+  [[ "$1" == "gpt-v$WVER" ]] || { echo "Windows 版源码里的版本号是 ${WVER:-（没找到）}，和 $1 对不上：先改 windows/src/ 里的 AppInfo.Version"; exit 1; }
+fi
 ./build.sh
 OUT=build/release/GPTBootAnimation
 rm -rf build/release build/GPTBootAnimation.zip; mkdir -p "$OUT"
@@ -16,7 +23,7 @@ echo "压缩包：build/GPTBootAnimation.zip（$(du -h build/GPTBootAnimation.zi
 # Windows 版：源码 + 脚本 + H.264 视频（很多 Windows 播不了 HEVC），用户电脑上用系统自带编译器现场编译
 WOUT=build/release/GPTBootAnimation-Windows
 rm -f build/GPTBootAnimation-Windows.zip; mkdir -p "$WOUT/assets"
-cp -R windows/src windows/build.ps1 windows/install.ps1 windows/uninstall.ps1 "$WOUT/"
+cp -R windows/src windows/build.ps1 windows/install.ps1 windows/uninstall.ps1 windows/update.ps1 "$WOUT/"
 cp windows/assets/LibreBodoni-Italic.ttf windows/assets/LibreBodoni-OFL.txt "$WOUT/assets/"
 cp ../LICENSE "$WOUT/"; cp assets/LICENSE.md "$WOUT/ASSETS-LICENSE.md"
 ffmpeg -v error -y -i assets/intro.mp4 -c:v libx264 -preset slow -crf 20 -pix_fmt yuv420p -movflags +faststart -c:a aac -b:a 160k "$WOUT/assets/intro.mp4"

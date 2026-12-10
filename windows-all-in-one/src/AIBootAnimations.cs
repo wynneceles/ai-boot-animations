@@ -60,8 +60,14 @@ using Microsoft.Win32;
 using WF = System.Windows.Forms;
 using SD = System.Drawing;
 
+[assembly: System.Reflection.AssemblyFileVersion(AIBootAnimations.AppInfo.Version)]
+[assembly: System.Reflection.AssemblyInformationalVersion(AIBootAnimations.AppInfo.Version)]
+
 namespace AIBootAnimations
 {
+    /// 版本号：发版时改这里，要和发布的 tag（aio-win-v1.2.3 里的 1.2.3）一致，release.sh 会核对。托盘「检查更新」拿它和 GitHub 上的最新版比
+    public static class AppInfo { public const string Version = "1.1.0"; }
+
     // ───────────────────────── 四个应用 ─────────────────────────
 
     public class Subtitle
@@ -393,6 +399,7 @@ namespace AIBootAnimations
         public string ContrastMode = "light";    // 背景适配：light 浅色（去背景 + 调色）/ off 原样
         public string CloseAction = "tray";      // 点「启动设置」的关闭按钮：tray 缩到托盘 / exit 完全退出
         public bool TrayTipShown;                // 第一次缩到托盘时提示过了
+        public bool AutoCheckUpdates = true;     // 托盘「自动检查更新」：每天看一次 GitHub 上有没有新版本，有就在托盘图标上加红点
         public readonly Dictionary<string, AppSettings> Apps = new Dictionary<string, AppSettings>();
         readonly List<Profile> profiles;
 
@@ -477,6 +484,7 @@ namespace AIBootAnimations
             ContrastMode = S(d, "contrastMode", ContrastMode) == "off" ? "off" : "light";   // 上一版的「自动」「深色」都并入浅色
             CloseAction = S(d, "closeAction", CloseAction) == "exit" ? "exit" : "tray";
             TrayTipShown = B(d, "trayTipShown", TrayTipShown);
+            AutoCheckUpdates = B(d, "autoCheckUpdates", AutoCheckUpdates);
             object apps;
             if (d.TryGetValue("apps", out apps) && apps is Dictionary<string, object>)
             {
@@ -563,6 +571,7 @@ namespace AIBootAnimations
                 var js = new JavaScriptSerializer();
                 var sb = new StringBuilder();
                 sb.Append("{\n");
+                sb.Append("  \"autoCheckUpdates\" : " + L(AutoCheckUpdates) + ",\n");
                 sb.Append("  \"closeAction\" : " + js.Serialize(CloseAction) + ",\n");
                 sb.Append("  \"contrastMode\" : " + js.Serialize(ContrastMode) + ",\n");
                 sb.Append("  \"introVolume\" : " + N(IntroVolume) + ",\n");
@@ -2786,6 +2795,7 @@ namespace AIBootAnimations
         public Settings Settings;
         WF.NotifyIcon tray;
         WF.ContextMenuStrip trayMenu;
+        BootAnimationUpdate.UpdateController updater;
         SettingsWindow win;
         DispatcherTimer watch;
         readonly string[] args;
@@ -2845,10 +2855,11 @@ namespace AIBootAnimations
             }
             bool noScale;
             AppContext.TryGetSwitch("Switch.System.Windows.DoNotScaleForDpiChanges", out noScale);
-            Log.W("启动 " + string.Join(" ", args) + "  程序目录 " + BaseDir + "  DPI 模式：" + Native.DpiModeName() + "  WPF 按屏幕缩放：" + (noScale ? "关" : "开")
+            Log.W("启动 " + string.Join(" ", args) + "  版本 " + AppInfo.Version + "  程序目录 " + BaseDir + "  DPI 模式：" + Native.DpiModeName() + "  WPF 按屏幕缩放：" + (noScale ? "关" : "开")
                 + "  显卡渲染等级 " + (RenderCapability.Tier >> 16) + "  浮层 " + Dev.OverlayMode);
 
             if (Arg("--render-subtitle") != null) { RenderSubtitleTest(); return; }
+            if (Arg("--update-selftest") != null) { UpdateSelfTest(Arg("--update-selftest")); return; }
             if (Arg("--render-icons") != null) { RenderIcons(Arg("--render-icons")); return; }
             if (Arg("--render-settings") != null) { RenderSettings(Arg("--render-settings")); return; }
             if (Arg("--render-contrast") != null) { RenderContrast(); return; }
@@ -2909,6 +2920,7 @@ namespace AIBootAnimations
             if (testMode) RunTest();
             else
             {
+                updater.Start(Arg("--updated-to"));
                 var promote = new DispatcherTimer { Interval = TimeSpan.FromSeconds(6) };
                 promote.Tick += delegate { promote.Stop(); PromoteTrayIcon(); };
                 promote.Start();
@@ -3065,22 +3077,9 @@ namespace AIBootAnimations
                 "切换渲染显卡", MessageBoxButton.OKCancel, MessageBoxImage.Question);
             if (r != MessageBoxResult.OK) { if (win != null) win.Refresh(); return; }
             if (!GpuPref.Set(pref)) { MessageBox.Show("没改成，详情见日志。", "切换渲染显卡"); return; }
-            var resume = new List<string>(); var pausedKeys = new List<string>();
-            foreach (var p in Profiles)
-                if (p.Current != null && p.Current.Playing)
-                {
-                    resume.Add(p.Key);
-                    if (p.Current.Paused) pausedKeys.Add(p.Key);
-                }
-            for (int i = 0; i < resume.Count; i++)
-            {
-                var pr = Profiles.First(x => x.Key == resume[i]);
-                // 带上进程号和窗口句柄：重启后只接回原来那一个窗口，不接到同应用的别的窗口
-                resume[i] += ":" + pr.Current.Target.Pid + ":" + pr.Current.Target.Hwnd.ToInt64();
-            }
+            string r = ResumeArgs(false);
             string a = "--restart-after " + Process.GetCurrentProcess().Id
-                + (resume.Count > 0 ? " --resume-loop " + string.Join(",", resume) : "")
-                + (pausedKeys.Count > 0 ? " --paused " + string.Join(",", pausedKeys) : "")
+                + (r.Length > 0 ? " " + r : "")
                 + (win != null && win.IsVisible ? " --settings" : "");
             try
             {
@@ -3091,10 +3090,59 @@ namespace AIBootAnimations
             Quit();
         }
 
+        /// 重启后要接回的背景：「--resume-loop 应用键:进程号:窗口句柄,… --paused 应用键,…」，没有就是空字符串。
+        /// forUpdate：更新后的重启，开屏正在放的只有设了保留循环背景才接回
+        string ResumeArgs(bool forUpdate)
+        {
+            var resume = new List<string>(); var pausedKeys = new List<string>();
+            foreach (var p in Profiles)
+                if (p.Current != null && p.Current.Playing)
+                {
+                    if (forUpdate && p.Current.InIntro && !Settings.ConfigFor(p).LoopBackground) continue;
+                    resume.Add(p.Key);
+                    if (p.Current.Paused) pausedKeys.Add(p.Key);
+                }
+            for (int i = 0; i < resume.Count; i++)
+            {
+                var pr = Profiles.First(x => x.Key == resume[i]);
+                // 带上进程号和窗口句柄：重启后只接回原来那一个窗口，不接到同应用的别的窗口
+                resume[i] += ":" + pr.Current.Target.Pid + ":" + pr.Current.Target.Hwnd.ToInt64();
+            }
+            return ((resume.Count > 0 ? "--resume-loop " + string.Join(",", resume) : "")
+                + (pausedKeys.Count > 0 ? " --paused " + string.Join(",", pausedKeys) : "")).Trim();
+        }
+
+        BootAnimationUpdate.UpdateController MakeUpdater()
+        {
+            var o = new BootAnimationUpdate.UpdateOptions
+            {
+                AppName = "AIBootAnimations", DisplayName = "开机动画四合一", TagPrefix = "aio-win-v", Version = AppInfo.Version,
+                StateDir = Settings.Dir, Log = Log.W
+            };
+            var u = new BootAnimationUpdate.UpdateController(o, tray,
+                delegate { ReloadSettings(); return Settings.AutoCheckUpdates; },
+                delegate (bool v) { ReloadSettings(); Settings.AutoCheckUpdates = v; Settings.Save(); },
+                delegate { return ResumeArgs(true); },
+                delegate { Quit(); });
+            u.FeedFile = Arg("--update-feed");
+            u.AutoYes = Has("--update-yes");
+            return u;
+        }
+
+        /// 检查更新的自测（不联网）：版本号、发布说明、选版本、zip 越界路径。结果写日志，退出码 0 = 全过
+        void UpdateSelfTest(string dir)
+        {
+            var o = new BootAnimationUpdate.UpdateOptions { AppName = "AIBootAnimations", DisplayName = "开机动画四合一", TagPrefix = "aio-win-v", Version = AppInfo.Version, StateDir = dir, Log = Log.W };
+            var bad = BootAnimationUpdate.UpdateCore.SelfTest(o, dir);
+            Log.W(bad.Count == 0 ? "更新自测通过" : "更新自测失败：" + string.Join("；", bad.ToArray()));
+            Shutdown(bad.Count == 0 ? 0 : 1);
+        }
+
         public void Quit()
         {
             if (exiting) return;
             exiting = true;
+            if (updater != null) updater.Dispose();
             foreach (var p in Profiles) if (p.Current != null) p.Current.Teardown();
             if (win != null) { try { win.Close(); } catch { } }
             if (trayMenu != null) { try { trayMenu.Dispose(); } catch { } }
@@ -3115,6 +3163,7 @@ namespace AIBootAnimations
             trayMenu = new WF.ContextMenuStrip();
             trayMenu.Opening += delegate { BuildTrayMenu(); };
             tray.ContextMenuStrip = trayMenu;
+            updater = MakeUpdater();
         }
 
         /// 右键两级菜单：一级先选应用（开着的后面带 ●），二级是原来单独版的那一整套
@@ -3144,6 +3193,8 @@ namespace AIBootAnimations
             trayMenu.Items.Add("启动设置…", null, delegate { OpenSettings(); });
             trayMenu.Items.Add("打开设置文件夹…", null, delegate { OpenConfigFolder(); });
             trayMenu.Items.Add("卸载开机动画…", null, delegate { Uninstall(); });
+            trayMenu.Items.Add(new WF.ToolStripSeparator());
+            updater.AddMenuItems(trayMenu.Items);
             trayMenu.Items.Add("退出", null, delegate { Quit(); });
         }
 
@@ -3496,7 +3547,8 @@ namespace AIBootAnimations
             bool test = Array.IndexOf(args, "--target-title") >= 0 || Array.IndexOf(args, "--render-subtitle") >= 0
                 || Array.IndexOf(args, "--render-icons") >= 0 || Array.IndexOf(args, "--render-settings") >= 0
                 || Array.IndexOf(args, "--render-contrast") >= 0 || Array.IndexOf(args, "--render-ico") >= 0
-                || Array.IndexOf(args, "--render-traymenu") >= 0 || Array.IndexOf(args, "--bench") >= 0;
+                || Array.IndexOf(args, "--render-traymenu") >= 0 || Array.IndexOf(args, "--bench") >= 0
+                || Array.IndexOf(args, "--update-selftest") >= 0;
             Mutex mutex = null;
             EventWaitHandle showEvent = null;
             int ri = Array.IndexOf(args, "--restart-after");

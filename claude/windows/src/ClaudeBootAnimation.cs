@@ -29,8 +29,14 @@ using Microsoft.Win32;
 using WF = System.Windows.Forms;
 using SD = System.Drawing;
 
+[assembly: System.Reflection.AssemblyFileVersion(ClaudeBootAnimation.AppInfo.Version)]
+[assembly: System.Reflection.AssemblyInformationalVersion(ClaudeBootAnimation.AppInfo.Version)]
+
 namespace ClaudeBootAnimation
 {
+    /// 版本号：发版时改这里，要和发布的 tag（v1.2.3 里的 1.2.3）一致，release.sh 会核对。托盘「检查更新」拿它和 GitHub 上的最新版比
+    public static class AppInfo { public const string Version = "1.5.0"; }
+
     // ───────────────────────── 配置 ─────────────────────────
 
     public class Subtitle
@@ -49,6 +55,7 @@ namespace ClaudeBootAnimation
         public double ResidualAlpha = 0.25;      // 循环背景不透明度
         public double IntroVolume = 1.0;         // 开屏音量（再乘系统音量）
         public bool ShowSubtitles = true;
+        public bool AutoCheckUpdates = true;     // 托盘「自动检查更新」：每天看一次 GitHub 上有没有新版本，有就在托盘图标上加红点
         public double SubtitleFadeSeconds = 0.5;
         public double SubtitleWidthRatio = 0.6;  // 第一句字幕约占窗口宽度的比例
         public List<Subtitle> Subtitles = new List<Subtitle> {
@@ -88,6 +95,7 @@ namespace ClaudeBootAnimation
                         c.ResidualAlpha = D(d, "residualAlpha", c.ResidualAlpha);
                         c.IntroVolume = D(d, "introVolume", c.IntroVolume);
                         c.ShowSubtitles = B(d, "showSubtitles", c.ShowSubtitles);
+                        c.AutoCheckUpdates = B(d, "autoCheckUpdates", c.AutoCheckUpdates);
                         c.SubtitleFadeSeconds = D(d, "subtitleFadeSeconds", c.SubtitleFadeSeconds);
                         c.SubtitleWidthRatio = D(d, "subtitleWidthRatio", c.SubtitleWidthRatio);
                         object subs;
@@ -121,6 +129,7 @@ namespace ClaudeBootAnimation
                 var js = new JavaScriptSerializer();
                 var sb = new StringBuilder();
                 sb.Append("{\n");
+                sb.Append("  \"autoCheckUpdates\" : " + L(AutoCheckUpdates) + ",\n");
                 sb.Append("  \"fadeDurationSeconds\" : " + N(FadeDurationSeconds) + ",\n");
                 sb.Append("  \"fadeStartSeconds\" : " + N(FadeStartSeconds) + ",\n");
                 sb.Append("  \"introVolume\" : " + N(IntroVolume) + ",\n");
@@ -2017,6 +2026,7 @@ namespace ClaudeBootAnimation
         WF.ToolStripLabel alphaLabel, volLabel;
         WF.TrackBar alphaBar, volBar;
         SettingsWindow settings;
+        BootAnimationUpdate.UpdateController updater;
         readonly HashSet<uint> seenPids = new HashSet<uint>();
         DispatcherTimer watch;
         readonly string[] args;
@@ -2053,7 +2063,7 @@ namespace ClaudeBootAnimation
             Dev.PerfSec = ArgD("--perf-log", Dev.PerfSec);
             var om = Arg("--overlay-mode");
             if (om == "perpixel" || om == "hosted" || om == "opaque") Dev.OverlayMode = om;
-            Log.W("启动 " + string.Join(" ", args) + "  程序目录 " + AppDomain.CurrentDomain.BaseDirectory + "  缩放模式 " + Program.DpiMode
+            Log.W("启动 " + string.Join(" ", args) + "  版本 " + AppInfo.Version + "  程序目录 " + AppDomain.CurrentDomain.BaseDirectory + "  缩放模式 " + Program.DpiMode
                 + "  显卡渲染等级 " + (RenderCapability.Tier >> 16) + "  浮层 " + Dev.OverlayMode);
             if (Dev.PerfSec > 0)
             {
@@ -2064,6 +2074,7 @@ namespace ClaudeBootAnimation
             }
 
             if (Arg("--render-subtitle") != null) { RenderSubtitleTest(); return; }
+            if (Arg("--update-selftest") != null) { UpdateSelfTest(Arg("--update-selftest")); return; }
 
             SetupTray();
             if (Has("--settings")) OpenSettings();
@@ -2080,6 +2091,7 @@ namespace ClaudeBootAnimation
             if (testMode) RunTest();
             else
             {
+                updater.Start(Arg("--updated-to"));
                 var promote = new DispatcherTimer { Interval = TimeSpan.FromSeconds(6) };
                 promote.Tick += delegate { promote.Stop(); PromoteTrayIcon(); };
                 promote.Start();
@@ -2199,6 +2211,7 @@ namespace ClaudeBootAnimation
 
         void Quit()
         {
+            if (updater != null) updater.Dispose();
             if (tray != null) { tray.Visible = false; tray.Dispose(); }
             Shutdown();
         }
@@ -2264,10 +2277,44 @@ namespace ClaudeBootAnimation
             m.Items.Add("设置窗口…", null, delegate { OpenSettings(); });
             m.Items.Add("打开设置文件…", null, delegate { OpenConfig(); });
             m.Items.Add("卸载 Claude 开机动画…", null, delegate { Uninstall(); });
-            m.Opening += delegate { Config = Config.Load(); RefreshMenu(); };
+            m.Items.Add(new WF.ToolStripSeparator());
+            updater = MakeUpdater();
+            updater.AddMenuItems(m.Items);
+            m.Opening += delegate { Config = Config.Load(); RefreshMenu(); updater.Refresh(); };
             tray.ContextMenuStrip = m;
             tray.MouseClick += delegate (object s, WF.MouseEventArgs ev) { if (ev.Button == WF.MouseButtons.Left) OpenSettings(); };
             RefreshMenu();
+        }
+
+        BootAnimationUpdate.UpdateController MakeUpdater()
+        {
+            var o = new BootAnimationUpdate.UpdateOptions
+            {
+                AppName = "ClaudeBootAnimation", DisplayName = "Claude 开机动画", TagPrefix = "v", Version = AppInfo.Version,
+                StateDir = Config.Dir, Log = Log.W
+            };
+            var u = new BootAnimationUpdate.UpdateController(o, tray,
+                delegate { return Config.AutoCheckUpdates; },
+                delegate (bool v) { Update(delegate (Config c) { c.AutoCheckUpdates = v; }, null); },
+                // 更新完重启：循环背景正在显示（或开屏正在放、而且设了保留循环背景）就接回来，手动暂停的仍是暂停
+                delegate
+                {
+                    if (show == null || !show.Playing || (show.InIntro && !Config.LoopBackground)) return "";
+                    return "--resume-loop" + (show.Paused ? " --paused" : "");
+                },
+                delegate { if (show != null) show.Teardown(); Quit(); });
+            u.FeedFile = Arg("--update-feed");
+            u.AutoYes = Has("--update-yes");
+            return u;
+        }
+
+        /// 检查更新的自测（不联网）：版本号、发布说明、选版本、zip 越界路径。结果写日志，退出码 0 = 全过
+        void UpdateSelfTest(string dir)
+        {
+            var o = new BootAnimationUpdate.UpdateOptions { AppName = "ClaudeBootAnimation", DisplayName = "Claude 开机动画", TagPrefix = "v", Version = AppInfo.Version, StateDir = dir, Log = Log.W };
+            var bad = BootAnimationUpdate.UpdateCore.SelfTest(o, dir);
+            Log.W(bad.Count == 0 ? "更新自测通过" : "更新自测失败：" + string.Join("；", bad.ToArray()));
+            Shutdown(bad.Count == 0 ? 0 : 1);
         }
 
         static WF.TrackBar MakeBar(int max)
@@ -2402,7 +2449,7 @@ namespace ClaudeBootAnimation
         static int Run(string[] args)
         {
             GpuPref.Ensure();   // 要在 WPF 建立显卡渲染之前设好
-            bool test = Array.IndexOf(args, "--target-title") >= 0 || Array.IndexOf(args, "--render-subtitle") >= 0 || Array.IndexOf(args, "--bench") >= 0;
+            bool test = Array.IndexOf(args, "--target-title") >= 0 || Array.IndexOf(args, "--render-subtitle") >= 0 || Array.IndexOf(args, "--update-selftest") >= 0 || Array.IndexOf(args, "--bench") >= 0;
             Mutex mutex = null;
             EventWaitHandle showEvent = null;
             int ri = Array.IndexOf(args, "--restart-after");

@@ -5,10 +5,10 @@ name: windows-all-in-one-test
 on:
   push:
     branches: [feat/windows-all-in-one, sync/windows-aio]
-    paths: ['windows-all-in-one/**', '.github/workflows/windows-all-in-one.yml']
+    paths: ['windows-all-in-one/**', '.github/workflows/windows-all-in-one.yml', '.github/scripts/test-update.ps1']
   pull_request:
     branches: [main]
-    paths: ['windows-all-in-one/**', '.github/workflows/windows-all-in-one.yml']
+    paths: ['windows-all-in-one/**', '.github/workflows/windows-all-in-one.yml', '.github/scripts/test-update.ps1']
   workflow_dispatch:
     inputs:
       real_release:
@@ -20,7 +20,7 @@ permissions:
 jobs:
   test:
     runs-on: windows-latest
-    timeout-minutes: 20
+    timeout-minutes: 35
     defaults:
       run:
         shell: powershell
@@ -196,6 +196,12 @@ jobs:
           } finally {
             if ($null -ne $saved) { [IO.File]::WriteAllBytes($cfg, $saved) } else { Remove-Item $cfg -ErrorAction SilentlyContinue }
           }
+      - name: 检查更新（五份 Updater.cs 一致；本地假发布走一遍：正常更新 / 编译失败 / sha256 不对 / 只改 Mac）
+        run: |
+          $h = @(Get-ChildItem claude\windows\src\Updater.cs, codex\windows\src\Updater.cs, antigravity\windows\src\Updater.cs, deepseek\windows\src\Updater.cs, windows-all-in-one\src\Updater.cs | Get-FileHash | Select-Object -ExpandProperty Hash -Unique)
+          if ($h.Count -ne 1) { throw "Updater.cs differs between editions" }
+          powershell -ExecutionPolicy Bypass -File .github\scripts\test-update.ps1 -App AIBootAnimations -Src windows-all-in-one -Prefix aio-win-v -Aio
+          if ($LASTEXITCODE) { throw "update test failed" }
       - name: 上传截图和日志
         if: always()
         run: |

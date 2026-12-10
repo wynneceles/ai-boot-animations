@@ -3,14 +3,14 @@ name: windows-test
 on:
   push:
     branches: [windows]
-    paths: ['claude/windows/**', '.github/workflows/windows.yml']
+    paths: ['claude/windows/**', '.github/workflows/windows.yml', '.github/scripts/test-update.ps1']
   workflow_dispatch:
 permissions:
   contents: write
 jobs:
   test:
     runs-on: windows-latest
-    timeout-minutes: 15
+    timeout-minutes: 30
     defaults:
       run:
         shell: powershell
@@ -215,6 +215,12 @@ jobs:
           $d = [Math]::Abs($bright['hosted'] - $bright['perpixel'])
           ("hosted vs perpixel brightness diff {0:N1}" -f $d) | Tee-Object -Append out\perf\summary.txt
           if ($d -gt 12) { throw "hosted overlay does not look like the per-pixel one (alpha not applied?)" }
+      - name: 检查更新（五份 Updater.cs 一致；本地假发布走一遍：正常更新 / 编译失败 / sha256 不对 / 只改 Mac）
+        run: |
+          $h = @(Get-ChildItem claude\windows\src\Updater.cs, codex\windows\src\Updater.cs, antigravity\windows\src\Updater.cs, deepseek\windows\src\Updater.cs, windows-all-in-one\src\Updater.cs | Get-FileHash | Select-Object -ExpandProperty Hash -Unique)
+          if ($h.Count -ne 1) { throw "Updater.cs differs between editions" }
+          powershell -ExecutionPolicy Bypass -File .github\scripts\test-update.ps1 -App ClaudeBootAnimation -Src claude\windows -Prefix v
+          if ($LASTEXITCODE) { throw "update test failed" }
       - name: 收集日志
         if: always()
         run: |

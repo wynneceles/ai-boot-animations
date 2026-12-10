@@ -3,14 +3,14 @@ name: windows-gpt-test
 on:
   push:
     branches: [windows-gpt]
-    paths: ['codex/windows/**', '.github/workflows/windows-gpt.yml']
+    paths: ['codex/windows/**', '.github/workflows/windows-gpt.yml', '.github/scripts/test-update.ps1']
   workflow_dispatch:
 permissions:
   contents: write
 jobs:
   test:
     runs-on: windows-latest
-    timeout-minutes: 15
+    timeout-minutes: 30
     defaults:
       run:
         shell: powershell
@@ -259,6 +259,12 @@ jobs:
             Remove-Item out\resize\$mode.mp4 -ErrorAction SilentlyContinue
           }
           if (Test-Path $cfgBak) { Move-Item $cfgBak "$cfgDir\config.json" -Force } else { Remove-Item "$cfgDir\config.json" -ErrorAction SilentlyContinue }
+      - name: 检查更新（五份 Updater.cs 一致；本地假发布走一遍：正常更新 / 编译失败 / sha256 不对 / 只改 Mac）
+        run: |
+          $h = @(Get-ChildItem claude\windows\src\Updater.cs, codex\windows\src\Updater.cs, antigravity\windows\src\Updater.cs, deepseek\windows\src\Updater.cs, windows-all-in-one\src\Updater.cs | Get-FileHash | Select-Object -ExpandProperty Hash -Unique)
+          if ($h.Count -ne 1) { throw "Updater.cs differs between editions" }
+          powershell -ExecutionPolicy Bypass -File .github\scripts\test-update.ps1 -App GPTBootAnimation -Src codex\windows -Prefix gpt-v
+          if ($LASTEXITCODE) { throw "update test failed" }
       - name: 收集日志
         if: always()
         run: |
