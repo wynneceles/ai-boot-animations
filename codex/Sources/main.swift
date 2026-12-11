@@ -44,6 +44,24 @@ struct Config: Codable {
     ]
     /// 每 24 小时自动检查一次有没有新版本，有就提示
     var autoCheckUpdates = true
+    /// 播哪一套动画："tarot" = 龙娘塔罗（原版），"sword" = 龙娘拔剑（番外）
+    var animation = "tarot"
+    /// 循环背景用哪一套，和开屏分开选（混搭时接缝处有一下跳，那时浮层已经半透明）
+    var loopAnimation = "tarot"
+    /// 拔剑版：最后 1 秒反光从剑格扫到剑尖（9.4–10.35s），浮层跟着反光一起淡出、露出界面
+    var swordFadeStartSeconds = 9.4
+    var swordFadeDurationSeconds = 0.95
+    var swordSubtitles: [Subtitle] = [
+        Subtitle(text: "The storm has passed...", start: 5.1, end: 6.6),
+        Subtitle(text: "Now, I'm listening.", start: 7.0, end: 8.3),
+    ]
+    // 包里没有拔剑素材（比如用 build.sh 换了自己的动画）就整套按塔罗来：素材、字幕、淡出时间一起退回
+    var isSword: Bool { animation == "sword" && Bundle.main.url(forResource: "intro_sword", withExtension: "mp4") != nil }
+    var isSwordLoop: Bool { loopAnimation == "sword" && Bundle.main.url(forResource: "loop_sword", withExtension: "mp4") != nil }
+    /// 当前这套动画实际用的透出时间和字幕
+    var activeFadeStart: Double { isSword ? swordFadeStartSeconds : fadeStartSeconds }
+    var activeFadeDuration: Double { isSword ? swordFadeDurationSeconds : fadeDurationSeconds }
+    var activeSubtitles: [Subtitle] { isSword ? swordSubtitles : subtitles }
 
     init() {}
     // 老版本的设置文件缺字段时，用默认值补上，不会整个作废
@@ -66,6 +84,17 @@ struct Config: Codable {
         subtitleWidthRatio = get(.subtitleWidthRatio, def.subtitleWidthRatio)
         subtitles = get(.subtitles, def.subtitles)
         autoCheckUpdates = get(.autoCheckUpdates, def.autoCheckUpdates)
+        animation = get(.animation, def.animation)
+        let valid: Set<String> = ["tarot", "sword"]
+        if !valid.contains(animation) { animation = def.animation }
+        // 老设置没有这一项：跟开屏选的一样；有这一项但不是合法的字符串（数字、null 之类）：回落默认
+        if c.contains(.loopAnimation) {
+            loopAnimation = get(.loopAnimation, def.loopAnimation)
+            if !valid.contains(loopAnimation) { loopAnimation = def.loopAnimation }
+        } else { loopAnimation = animation }
+        swordFadeStartSeconds = get(.swordFadeStartSeconds, def.swordFadeStartSeconds)
+        swordFadeDurationSeconds = get(.swordFadeDurationSeconds, def.swordFadeDurationSeconds)
+        swordSubtitles = get(.swordSubtitles, def.swordSubtitles)
         // 1.0.0 的第二句是 "Now tell me yours."（8.9–11.3s），1.1.0 换了台词和配音；没被用户改过的就跟着换
         if let i = subtitles.firstIndex(where: { $0.text == "Now tell me yours." && $0.start == 8.9 && $0.end == 11.3 }) {
             subtitles[i] = def.subtitles[1]
@@ -491,11 +520,11 @@ final class Show {
 
         if withIntro {
             overlay.ignoresMouseEvents = false   // 开屏阶段拦住点击
-            let fadeAt = CMTimeMinimum(CMTime(seconds: config.fadeStartSeconds, preferredTimescale: 600), timeline.loopStart)
+            let fadeAt = CMTimeMinimum(CMTime(seconds: config.activeFadeStart, preferredTimescale: 600), timeline.loopStart)
             timeObserver = player.addBoundaryTimeObserver(forTimes: [NSValue(time: fadeAt)], queue: .main) { [weak self] in
                 self?.reveal()
             }
-            if config.showSubtitles && !config.subtitles.isEmpty {
+            if config.showSubtitles && !config.activeSubtitles.isEmpty {
                 subObserver = player.addPeriodicTimeObserver(forInterval: CMTime(value: 1, timescale: 30), queue: .main) { [weak self] t in
                     self?.updateSubtitle(at: t.seconds)
                 }
@@ -900,11 +929,11 @@ final class Show {
     func updateSubtitle(at t: Double) {
         guard phase == .intro || phase == .revealed, config.showSubtitles else { return }
         let fade = config.subtitleFadeSeconds
-        guard let i = config.subtitles.firstIndex(where: { t >= $0.start && t <= $0.end }) else {
+        guard let i = config.activeSubtitles.firstIndex(where: { t >= $0.start && t <= $0.end }) else {
             if currentSub >= 0 && subView.label.alphaValue > 0 { log(String(format: "字幕 %d 消失，视频时间 %.3fs", currentSub + 1, t)) }
             subView.label.alphaValue = 0; return
         }
-        let sub = config.subtitles[i]
+        let sub = config.activeSubtitles[i]
         if i != currentSub { currentSub = i; subView.widthRatio = config.subtitleWidthRatio; subView.setText(sub.text); log(String(format: "字幕 %d 出现，视频时间 %.3fs", i + 1, t)) }
         let a = min(1, (t - sub.start) / fade, (sub.end - t) / fade)
         subView.label.alphaValue = CGFloat(max(0, a))
@@ -924,13 +953,16 @@ final class Show {
         overlay.ignoresMouseEvents = true   // 透出后点击直接落到 ChatGPT 上
         playerView.layer?.backgroundColor = NSColor.clear.cgColor   // 万一视频层某帧没画出来，露出的是 ChatGPT 而不是黑块
         overlay.removeChildWindow(skipWin); skipWin.orderOut(nil)   // 进入循环背景后不再显示「跳过」
+        // 拔剑版跟着剑光淡出：先慢后快（ease-in 三次曲线），不是匀速
+        let swordEase = config.isSword && !quick ? CAMediaTimingFunction(controlPoints: 0.55, 0.055, 0.675, 0.19) : nil
         if !config.loopBackground {
             log("进入循环帧，循环背景已关，淡出")
-            finish(fast: false); return
+            finish(fast: false, duration: config.isSword && !quick ? config.activeFadeDuration : nil, timing: swordEase); return
         }
         log("进入循环帧，透出界面")
         NSAnimationContext.runAnimationGroup { ctx in
-            ctx.duration = quick ? 0.9 : config.fadeDurationSeconds
+            ctx.duration = quick ? 0.9 : config.activeFadeDuration
+            if let swordEase { ctx.timingFunction = swordEase }
             overlay.animator().alphaValue = config.residualAlpha
         }
         // 开屏音效（冲击声、闪光）照常放完，等进入循环文件再换音量
@@ -1149,6 +1181,8 @@ final class Show {
 
     /// 菜单里拖滑块时实时生效
     func apply(_ c: Config) {
+        // 正在放的这一场素材已定，动画选择和它的字幕、透出时间不跟着换，下次开场才换
+        var c = c; c.animation = config.animation; c.loopAnimation = config.loopAnimation
         config = c
         guard phase != .ending && phase != .done, !waitingToStart else { return }
         if phase == .revealed && !pendingFadeIn { overlay.alphaValue = c.residualAlpha }
@@ -1168,18 +1202,19 @@ final class Show {
         }
     }
 
-    func finish(fast: Bool) {
+    func finish(fast: Bool, duration: Double? = nil, timing: CAMediaTimingFunction? = nil) {
         guard phase != .ending && phase != .done else { return }
         if waitingToStart { teardown(); return }
         phase = .ending
         overlay.ignoresMouseEvents = true
-        let d = fast ? 0.4 : 1.2
+        let d = duration ?? (fast ? 0.4 : 1.2)
         log(fast ? "关闭（跳过）" : "淡出")
         skipWin.orderOut(nil)
         hideSubtitles()
         rampVolume(to: 0, over: d)
         NSAnimationContext.runAnimationGroup({ ctx in
             ctx.duration = d
+            if let timing { ctx.timingFunction = timing }
             overlay.animator().alphaValue = 0
         }, completionHandler: { [weak self] in self?.teardown() })
     }
@@ -1242,12 +1277,14 @@ final class SettingsWindow: NSWindowController {
     let intro = NSButton(checkboxWithTitle: "打开 ChatGPT 时播放开屏动画", target: nil, action: nil)
     let loop = NSButton(checkboxWithTitle: "保留循环背景", target: nil, action: nil)
     let still = NSButton(checkboxWithTitle: "背景停在开屏最后一帧（不放循环，省电）", target: nil, action: nil)
+    let picker = NSPopUpButton(frame: .zero, pullsDown: false)       // 开屏用哪套
+    let loopPicker = NSPopUpButton(frame: .zero, pullsDown: false)   // 循环背景用哪套
     var rows: [SliderRow] = []
     weak var app: AppDelegate?
 
     init(app: AppDelegate) {
         self.app = app
-        let w = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 300, height: 390),
+        let w = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 300, height: 470),
                          styleMask: [.titled, .closable], backing: .buffered, defer: false)
         w.title = "GPT 开机动画"
         w.isReleasedWhenClosed = false
@@ -1255,6 +1292,10 @@ final class SettingsWindow: NSWindowController {
         intro.target = self; intro.action = #selector(toggled)
         loop.target = self; loop.action = #selector(toggled)
         still.target = self; still.action = #selector(toggled)
+        picker.addItems(withTitles: AppDelegate.animationChoices.map { "开屏：" + $0.title })
+        picker.target = self; picker.action = #selector(picked)
+        loopPicker.addItems(withTitles: AppDelegate.animationChoices.map { "循环：" + $0.title })
+        loopPicker.target = self; loopPicker.action = #selector(loopPicked)
         let c = app.config
         let r1 = SliderRow(title: "背景不透明度", value: c.residualAlpha, max: 0.8)
         r1.onChange = { [weak app] v in app?.update { $0.residualAlpha = v } }
@@ -1268,7 +1309,7 @@ final class SettingsWindow: NSWindowController {
         tip.font = .systemFont(ofSize: 11); tip.textColor = .secondaryLabelColor
         for r in rows { r.widthAnchor.constraint(equalToConstant: 260).isActive = true
                         r.heightAnchor.constraint(equalToConstant: 46).isActive = true }
-        let stack = NSStackView(views: [intro, loop, still] + rows + [b1, b2, b3, tip])
+        let stack = NSStackView(views: [picker, loopPicker, intro, loop, still] + rows + [b1, b2, b3, tip])
         stack.orientation = .vertical; stack.alignment = .leading; stack.spacing = 10
         stack.edgeInsets = NSEdgeInsets(top: 18, left: 20, bottom: 18, right: 20)
         stack.setCustomSpacing(16, after: still); stack.setCustomSpacing(16, after: r2)
@@ -1283,6 +1324,8 @@ final class SettingsWindow: NSWindowController {
         intro.state = c.playIntro ? .on : .off
         loop.state = c.loopBackground ? .on : .off
         still.state = c.staticBackground ? .on : .off
+        picker.selectItem(at: AppDelegate.animationChoices.firstIndex { $0.key == c.animation } ?? 0)
+        loopPicker.selectItem(at: AppDelegate.animationChoices.firstIndex { $0.key == c.loopAnimation } ?? 0)
         rows[0].slider.doubleValue = c.residualAlpha
         rows[1].slider.doubleValue = c.introVolume
         rows.forEach { $0.refreshLabel() }
@@ -1292,6 +1335,8 @@ final class SettingsWindow: NSWindowController {
                       $0.staticBackground = still.state == .on }
         app?.refreshMenu()
     }
+    @objc func picked() { app?.chooseAnimation(AppDelegate.animationChoices[picker.indexOfSelectedItem].key, loop: false) }
+    @objc func loopPicked() { app?.chooseAnimation(AppDelegate.animationChoices[loopPicker.indexOfSelectedItem].key, loop: true) }
 }
 
 // MARK: - 检查更新（看 GitHub Releases 上 GPT 版的最新版本）
@@ -1779,9 +1824,15 @@ final class UpdateNotifier: NSObject, UNUserNotificationCenterDelegate {
 final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     var config = Config.load()
     var statusItem: NSStatusItem!
+    var staticItem: NSMenuItem!
+    // 「播放开屏动画：拔剑 ▸」「保留循环背景：塔罗 ▸」：右边子菜单里是开关和两套素材
+    // （Mac 菜单行里嵌的下拉框、分段按钮点不了，所以用系统子菜单）
     var introItem: NSMenuItem!
     var loopItem: NSMenuItem!
-    var staticItem: NSMenuItem!
+    var introToggle: NSMenuItem!
+    var loopToggle: NSMenuItem!
+    var animItems: [NSMenuItem] = []
+    static let animationChoices: [(key: String, title: String)] = [("tarot", "龙娘塔罗"), ("sword", "龙娘拔剑")]
     var loopNowItem: NSMenuItem!   // 开着背景时是「关掉循环背景」，没开时是「开启循环背景」
     var pauseItem: NSMenuItem!
     var autoCheckItem: NSMenuItem!
@@ -1818,8 +1869,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     let previewOnly = CommandLine.arguments.contains("--preview")
     let loopOnlyPreview = CommandLine.arguments.contains("--loop-only")
 
-    var introURL: URL { Bundle.main.url(forResource: "intro", withExtension: "mp4")! }
-    var loopURL: URL { Bundle.main.url(forResource: "loop", withExtension: "mp4")! }
+    // 拔剑版素材是 intro_sword.mp4 / loop_sword.mp4；包里没有（比如用 build.sh 换了自己的动画）就退回原版
+    func animURL(_ base: String, sword: Bool) -> URL {
+        if sword, let u = Bundle.main.url(forResource: base + "_sword", withExtension: "mp4") { return u }
+        return Bundle.main.url(forResource: base, withExtension: "mp4")!
+    }
+    var introURL: URL { animURL("intro", sword: config.isSword) }
+    var loopURL: URL { animURL("loop", sword: config.isSwordLoop) }
 
     func applicationDidFinishLaunching(_ n: Notification) {
         if let i = CommandLine.arguments.firstIndex(of: "--render-subtitle"), i + 3 < CommandLine.arguments.count {
@@ -1831,7 +1887,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             let iv = NSImageView(frame: root.bounds); iv.image = bg; iv.imageScaling = .scaleAxesIndependently
             root.addSubview(iv)
             let sv = SubtitleView(frame: root.bounds); sv.widthRatio = config.subtitleWidthRatio; root.addSubview(sv)
-            sv.setText(config.subtitles[Int(args[i + 3])! - 1].text); sv.label.alphaValue = 1
+            sv.setText(config.activeSubtitles[Int(args[i + 3])! - 1].text); sv.label.alphaValue = 1
             root.layoutSubtreeIfNeeded()
             let rep = root.bitmapImageRepForCachingDisplay(in: root.bounds)!
             root.cacheDisplay(in: root.bounds, to: rep)
@@ -1898,8 +1954,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
         let h1 = NSMenuItem(title: "打开 ChatGPT 时", action: nil, keyEquivalent: ""); h1.isEnabled = false
         m.addItem(h1)
-        introItem = item("播放开屏动画", #selector(toggleIntro), m)
-        loopItem = item("保留循环背景", #selector(toggleLoop), m)
+        (introItem, introToggle) = choiceItem("播放开屏动画", #selector(toggleIntro), part: "intro", m)
+        (loopItem, loopToggle) = choiceItem("保留循环背景", #selector(toggleLoop), part: "loop", m)
         staticItem = item("背景停在开屏最后一帧", #selector(toggleStatic), m)
         m.addItem(.separator())
 
@@ -1941,14 +1997,38 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     func item(_ title: String, _ sel: Selector, _ m: NSMenu) -> NSMenuItem {
         let i = NSMenuItem(title: title, action: sel, keyEquivalent: ""); i.target = self; m.addItem(i); return i
     }
+    /// 带右侧子菜单的一项：子菜单第一项是开关，下面是可选的动画素材
+    func choiceItem(_ title: String, _ toggle: Selector, part: String, _ m: NSMenu) -> (NSMenuItem, NSMenuItem) {
+        let parent = NSMenuItem(title: title, action: nil, keyEquivalent: "")
+        let sub = NSMenu()
+        let t = NSMenuItem(title: title, action: toggle, keyEquivalent: ""); t.target = self; sub.addItem(t)
+        sub.addItem(.separator())
+        for c in Self.animationChoices {
+            let i = NSMenuItem(title: c.title, action: #selector(pickAnimation(_:)), keyEquivalent: "")
+            i.target = self; i.representedObject = part + ":" + c.key; sub.addItem(i); animItems.append(i)
+        }
+        parent.submenu = sub; m.addItem(parent)
+        return (parent, t)
+    }
+    @objc func pickAnimation(_ sender: NSMenuItem) {
+        guard let r = sender.representedObject as? String, let c = r.firstIndex(of: ":") else { return }
+        chooseAnimation(String(r[r.index(after: c)...]), loop: r.hasPrefix("loop:"))
+    }
     func addView(_ v: NSView, _ m: NSMenu) { let i = NSMenuItem(); i.view = v; m.addItem(i) }
 
     func menuWillOpen(_ menu: NSMenu) { config = Config.load(); refreshMenu() }
 
     func refreshMenu() {
         settings?.refresh()
-        introItem.state = config.playIntro ? .on : .off
-        loopItem.state = config.loopBackground ? .on : .off
+        func short(_ k: String) -> String { String((Self.animationChoices.first { $0.key == k }?.title ?? k).dropFirst(2)) }
+        introItem.title = "播放开屏动画：" + short(config.animation)
+        loopItem.title = "保留循环背景：" + short(config.loopAnimation)
+        introItem.state = config.playIntro ? .on : .off; introToggle.state = introItem.state
+        loopItem.state = config.loopBackground ? .on : .off; loopToggle.state = loopItem.state
+        for i in animItems {
+            let r = i.representedObject as? String ?? ""
+            i.state = r == "intro:" + config.animation || r == "loop:" + config.loopAnimation ? .on : .off
+        }
         staticItem.state = config.staticBackground ? .on : .off
         // 正在放（开屏或循环背景）就显示「关掉…」，没在放就显示「开启循环背景」
         let s = show.flatMap { $0.phase == .intro || $0.phase == .revealed ? $0 : nil }
@@ -1964,12 +2044,22 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         change(&config); config.save(); show?.apply(config)
     }
 
+    /// 换动画：正在放的那一场照旧放完，下次打开 ChatGPT（或点「播放一次开屏动画」）起换成新的
+    func chooseAnimation(_ key: String, loop: Bool) {
+        guard key != (loop ? config.loopAnimation : config.animation) else { return }
+        // 只存盘不 apply：正在放的这一场不受影响，也不打断它的淡入淡出、音量渐变
+        if loop { config.loopAnimation = key } else { config.animation = key }
+        config.save()
+        refreshMenu(); log("\(loop ? "循环" : "开屏")动画 → \(key)")
+    }
     @objc func toggleIntro() { update { $0.playIntro.toggle() }; refreshMenu(); log("开屏动画 → \(config.playIntro)") }
     @objc func toggleStatic() { update { $0.staticBackground.toggle() }; refreshMenu(); log("静态背景 → \(config.staticBackground)") }
     @objc func toggleLoop() { update { $0.loopBackground.toggle() }; refreshMenu(); log("循环背景 → \(config.loopBackground)") }
-    @objc func previewIntro() { show?.teardown(); _ = startOnCurrentWindow(withIntro: true, exitWhenDone: false) }
-    @objc func previewLoop() { show?.teardown(); _ = startOnCurrentWindow(withIntro: false, exitWhenDone: false) }
-    @objc func stopShow() { show?.finish(fast: true) }
+    @objc func previewIntro() { cancelWaiting(); show?.teardown(); _ = startOnCurrentWindow(withIntro: true, exitWhenDone: false) }
+    @objc func previewLoop() { cancelWaiting(); show?.teardown(); _ = startOnCurrentWindow(withIntro: false, exitWhenDone: false) }
+    @objc func stopShow() { cancelWaiting(); show?.finish(fast: true) }
+    /// 手动开始/关掉动画时，取消「等主窗口出现」：否则等到窗口后会再建一场，盖掉手动开的那场
+    func cancelWaiting() { waiting?.invalidate(); waiting = nil }
     @objc func toggleLoopNow() {
         if let s = show, s.phase == .intro || s.phase == .revealed { s.finish(fast: true) } else { previewLoop() }
     }

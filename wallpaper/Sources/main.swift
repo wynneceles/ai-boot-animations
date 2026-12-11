@@ -74,8 +74,8 @@ final class WallpaperWindow: NSWindow {
 }
 
 enum Animation: String, CaseIterable {
-    case claude, gpt, gemini, deepseek
-    var title: String { ["claude": "Claude", "gpt": "GPT", "gemini": "Gemini", "deepseek": "DeepSeek"][rawValue]! }
+    case claude, gpt, gptSword = "gptsword", gemini, deepseek
+    var title: String { ["claude": "Claude", "gpt": "GPT 塔罗", "gptsword": "GPT 拔剑", "gemini": "Gemini", "deepseek": "DeepSeek"][rawValue]! }
     var videoURL: URL? { Bundle.main.url(forResource: rawValue, withExtension: "mp4") }
     var frameURL: URL? { Bundle.main.url(forResource: rawValue, withExtension: "png") }
 }
@@ -632,6 +632,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     var enableItem: NSMenuItem!
     var pauseItem: NSMenuItem!
     var saverItem: NSMenuItem!
+    // 「桌面动画：Claude ›」「屏保用动画：GPT 拔剑 ›」：选动画放在右侧子菜单里
+    var desktopParent: NSMenuItem!
+    var saverParent: NSMenuItem!
     var saverAnimItems: [Animation: NSMenuItem] = [:]
     var animItems: [Animation: NSMenuItem] = [:]
     let notice = NSMenuItem(title: "", action: nil, keyEquivalent: "")
@@ -702,26 +705,30 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         menu.addItem(enableItem)
         menu.addItem(pauseItem)
         menu.addItem(.separator())
-        let header = NSMenuItem(title: "桌面动画", action: nil, keyEquivalent: ""); header.isEnabled = false
-        menu.addItem(header)
+        desktopParent = NSMenuItem(title: "桌面动画", action: nil, keyEquivalent: "")
+        let desktopSub = NSMenu(); desktopSub.autoenablesItems = false
         for a in Animation.allCases {
             let it = NSMenuItem(title: a.title, action: #selector(pickAnimation(_:)), keyEquivalent: "")
             it.representedObject = a.rawValue
-            it.indentationLevel = 1
             animItems[a] = it
-            menu.addItem(it)
+            desktopSub.addItem(it)
         }
+        desktopParent.submenu = desktopSub
+        menu.addItem(desktopParent)
         menu.addItem(.separator())
-        menu.addItem(saverItem)
-        let saverHeader = NSMenuItem(title: "屏保动画", action: nil, keyEquivalent: ""); saverHeader.isEnabled = false
-        menu.addItem(saverHeader)
+        // 屏保：子菜单第一项是开关，下面选动画
+        saverParent = NSMenuItem(title: "屏保用动画", action: nil, keyEquivalent: "")
+        let saverSub = NSMenu(); saverSub.autoenablesItems = false
+        saverSub.addItem(saverItem)
+        saverSub.addItem(.separator())
         for a in Animation.allCases {
             let it = NSMenuItem(title: a.title, action: #selector(pickSaverAnimation(_:)), keyEquivalent: "")
             it.representedObject = a.rawValue
-            it.indentationLevel = 1
             saverAnimItems[a] = it
-            menu.addItem(it)
+            saverSub.addItem(it)
         }
+        saverParent.submenu = saverSub
+        menu.addItem(saverParent)
         menu.addItem(.separator())
         menu.delegate = self
         menu.addItem(NSMenuItem(title: "彻底退出（菜单栏图标也会消失）", action: #selector(quit), keyEquivalent: "q"))
@@ -827,6 +834,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         pauseItem.isHidden = !enabled
         for (a, it) in animItems { it.state = a == anim ? .on : .off }
         for (a, it) in saverAnimItems { it.state = a == saverAnim ? .on : .off }
+        syncParents()
+    }
+
+    /// 一级菜单上直接看到当前选的是哪套，屏保开关的勾也显示在一级菜单上
+    func syncParents() {
+        desktopParent.title = "桌面动画：" + anim.title
+        saverParent.title = (saverItem.state == .mixed ? "屏保用动画（待核对）：" : "屏保用动画：") + (saverAnim?.title ?? "未选")
+        saverParent.state = saverItem.state
     }
 
     // 已经在运行时再双击 app：开关壁纸（菜单栏图标看不到时的保底办法）
@@ -916,6 +931,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                     item.isEnabled = true
                     item.state = a == self.saverAnim ? .on : .off
                 }
+                self.syncParents()
                 if self.waitingToQuit { NSApp.reply(toApplicationShouldTerminate: true) }
             }
         }
@@ -934,9 +950,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             saverItem.title = saverItem.state == .mixed ? "屏保用动画（点此核对待恢复的位置）" : "屏保用动画"
             saverItem.isEnabled = state != nil
         } catch {
+            saverItem.state = .off   // 读不到状态：别让一级菜单沿用旧的勾或「待核对」
+            saverItem.title = "屏保用动画"
             saverItem.isEnabled = false
             if !warning.contains(Store.unsupported) { warning = [Store.unsupported, warning].filter { !$0.isEmpty }.joined(separator: "；") }
         }
+        syncParents()
         notice.isHidden = warning.isEmpty
         notice.title = warning.contains(Store.unsupported) ? Store.unsupported : String(warning.prefix(80))
         notice.toolTip = warning

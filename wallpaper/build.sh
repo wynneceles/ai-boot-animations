@@ -15,11 +15,12 @@ VERSION=$(<VERSION)
 typeset -A VIDEOS=(
   claude   "../claude/assets/loop.mp4"
   gpt      "../codex/assets/loop.mp4"
+  gptsword "../codex/assets/loop_sword.mp4"
   gemini   "../antigravity/assets/loop.mp4"
   deepseek "../deepseek/assets/loop.mp4"
 )
 
-for NAME in claude gpt gemini deepseek; do
+for NAME in claude gpt gptsword gemini deepseek; do
   [[ -s "${VIDEOS[$NAME]}" ]] || { echo "错误：找不到或为空的视频：${VIDEOS[$NAME]}" >&2; exit 1; }
 done
 
@@ -73,7 +74,7 @@ done
 swiftc -O -module-cache-path "$MODCACHE" -o "$TMPB/first_frame" tools/first_frame.swift \
   -framework AVFoundation -framework ImageIO -framework UniformTypeIdentifiers
 
-for NAME in claude gpt gemini deepseek; do
+for NAME in claude gpt gptsword gemini deepseek; do
   SRC="${VIDEOS[$NAME]}"
   cp "$SRC" "$TMP_APP/Contents/Resources/$NAME.mp4"
   "$TMPB/first_frame" "$SRC" "$TMP_APP/Contents/Resources/$NAME.png"
