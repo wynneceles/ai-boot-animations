@@ -26,7 +26,7 @@ heads=$(git -C "$tmp/remote" for-each-ref --contains "$sha" --format='%(refname)
 [[ -n "$heads" ]] || { echo "无法确认 $sha 已推送到 $repo" >&2; exit 1; }
 
 mkdir "$tmp/src"
-git -C .. archive "$sha" wallpaper LICENSE {claude,codex,antigravity,deepseek}/assets/{loop.mp4,LICENSE.md} |
+git -C .. archive "$sha" wallpaper LICENSE {claude,codex,antigravity,deepseek}/assets/{loop.mp4,LICENSE.md} codex/assets/loop_sword.mp4 |
   tar -x -C "$tmp/src"
 base="$tmp/src/wallpaper"
 [[ "$(<"$base/VERSION")" == "$version" && "$(sed -n 's/^TAG="\([^"]*\)"$/\1/p' "$base/web-install.sh")" == "$tag" ]] ||
