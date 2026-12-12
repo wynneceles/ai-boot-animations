@@ -1,6 +1,6 @@
 ﻿# 用 Windows 自带的工具编译，不需要装任何 SDK：
 #   1. src\ContrastBackground.hlsl → src\ContrastBackground.ps（系统自带的 d3dcompiler_47.dll；没有的话沿用仓库里编好的 .ps）
-#   2. src\AIBootAnimations.cs → AIBootAnimations.exe（.NET Framework 自带的 csc.exe），
+#   2. src\AIBootAnimations\ 下所有 .cs 文件 → AIBootAnimations.exe（.NET Framework 自带的 csc.exe），
 #      嵌入 src\app.manifest（按每块屏幕的 DPI 工作）、SettingsView.xaml（「启动设置」界面）、ContrastBackground.ps
 #   3. src\app.config → AIBootAnimations.exe.config（打开 WPF 的按屏幕 DPI 缩放）
 # 默认输出到项目根目录：程序运行时从 exe 同目录的 assets\ 读素材
@@ -61,7 +61,9 @@ $cscArgs = @('/nologo', '/langversion:5', '/target:winexe', '/optimize+', '/code
              "/resource:$ps,ContrastBackground.ps")
 # 程序图标（exe 在资源管理器里显示的图标）。重新生成：AIBootAnimations.exe --render-ico src\app.ico
 if (Test-Path "$src\app.ico") { $cscArgs += "/win32icon:$src\app.ico" }
-$cscArgs += $refs + @("$src\AIBootAnimations.cs")
+$sources = @(Get-ChildItem -LiteralPath (Join-Path $src 'AIBootAnimations') -Recurse -File -Force -Filter '*.cs' |
+  Select-Object -ExpandProperty FullName)
+$cscArgs += $refs + $sources
 & $csc @cscArgs
 if ($LASTEXITCODE -ne 0) { throw "编译失败" }
 
