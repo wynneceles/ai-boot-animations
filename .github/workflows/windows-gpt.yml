@@ -89,6 +89,7 @@ jobs:
           Stop-Process $np -Force
       - name: 拔剑开屏（完整，接拔剑循环）
         run: |
+          function Text([int[]]$cp) { -join ($cp | ForEach-Object { [char]$_ }) }
           $log = "$env:LOCALAPPDATA\GPTBootAnimation\log.txt"
           $before = @(Get-Content $log -Encoding UTF8 -ErrorAction SilentlyContinue).Count
           $np = Start-Process notepad -WindowStyle Maximized -PassThru
@@ -100,9 +101,10 @@ jobs:
           $new | ForEach-Object { Write-Host $_ }
           if (-not ($new | Where-Object { $_.Contains('intro_sword.mp4') })) { throw "sword intro not used" }
           if (-not ($new | Where-Object { $_.Contains('loop_sword-x2.mp4') })) { throw "sword loop not used" }
-          if (-not ($new | Where-Object { $_.Contains('进入循环帧') })) { throw "never revealed" }
+          if (-not ($new | Where-Object { $_.Contains((Text @(0x8FDB,0x5165,0x5FAA,0x73AF,0x5E27))) })) { throw "never revealed" }
       - name: 开着循环背景换样式（塔罗 → 拔剑 → 塔罗，0.5 秒叠化）
         run: |
+          function Text([int[]]$cp) { -join ($cp | ForEach-Object { [char]$_ }) }
           $log = "$env:LOCALAPPDATA\GPTBootAnimation\log.txt"
           $before = @(Get-Content $log -Encoding UTF8 -ErrorAction SilentlyContinue).Count
           $np = Start-Process notepad -WindowStyle Maximized -PassThru
@@ -112,13 +114,14 @@ jobs:
           Stop-Process $np -Force
           $new = @(@(Get-Content $log -Encoding UTF8 -ErrorAction SilentlyContinue) | Select-Object -Skip $before)
           $new | ForEach-Object { Write-Host $_ }
-          $sw = @($new | Where-Object { $_.Contains('换循环样式 →') }).Count
-          $fade = @($new | Where-Object { $_.Contains('新循环样式动起来了') }).Count
+          $sw = @($new | Where-Object { $_.Contains('[loop-switch] ') }).Count
+          $fade = @($new | Where-Object { $_.Contains('[loop-fade]') }).Count
           if ($sw -ne 2) { throw "expected 2 loop switches, got $sw" }
           if ($fade -ne 2) { throw "expected 2 crossfades, got $fade" }
-          if ($new | Where-Object { $_.Contains('自动恢复') }) { throw "loop switch triggered a recovery" }
+          if ($new | Where-Object { $_.Contains((Text @(0x81EA,0x52A8,0x6062,0x590D))) }) { throw "loop switch triggered a recovery" }
       - name: 开屏还没放完就换循环样式（开屏塔罗，6 秒时循环换成拔剑，接上的必须是拔剑循环）
         run: |
+          function Text([int[]]$cp) { -join ($cp | ForEach-Object { [char]$_ }) }
           $log = "$env:LOCALAPPDATA\GPTBootAnimation\log.txt"
           $before = @(Get-Content $log -Encoding UTF8 -ErrorAction SilentlyContinue).Count
           $np = Start-Process notepad -WindowStyle Maximized -PassThru
@@ -128,9 +131,9 @@ jobs:
           Stop-Process $np -Force
           $new = @(@(Get-Content $log -Encoding UTF8 -ErrorAction SilentlyContinue) | Select-Object -Skip $before)
           $new | ForEach-Object { Write-Host $_ }
-          if (-not ($new | Where-Object { $_.Contains('循环样式直接换成 loop_sword') -or $_.Contains('循环样式换成 loop_sword') })) { throw "loop style not switched during intro" }
-          if (-not ($new | Where-Object { $_.Contains('接循环段') })) { throw "intro never handed off to loop" }
-          if ($new | Where-Object { $_.Contains('自动恢复') }) { throw "switch during intro triggered a recovery" }
+          if (-not ($new | Where-Object { $_.Contains('[loop-switch-intro]') -and $_.Contains('loop_sword') })) { throw "loop style not switched during intro" }
+          if (-not ($new | Where-Object { $_.Contains((Text @(0x63A5,0x5FAA,0x73AF,0x6BB5))) })) { throw "intro never handed off to loop" }
+          if ($new | Where-Object { $_.Contains((Text @(0x81EA,0x52A8,0x6062,0x590D))) }) { throw "switch during intro triggered a recovery" }
       - name: 跳过开屏
         run: |
           $np = Start-Process notepad -WindowStyle Maximized -PassThru
@@ -140,6 +143,7 @@ jobs:
           Stop-Process $np -Force
       - name: 只开循环背景（检查：浮层确实是分层窗口、点击能穿透到下面的窗口）
         run: |
+          function Text([int[]]$cp) { -join ($cp | ForEach-Object { [char]$_ }) }
           $log = "$env:LOCALAPPDATA\GPTBootAnimation\log.txt"
           $before = @(Get-Content $log -Encoding UTF8 -ErrorAction SilentlyContinue).Count
           $np = Start-Process notepad -WindowStyle Maximized -PassThru
@@ -155,6 +159,7 @@ jobs:
           if ($hits | Where-Object { -not $_.Contains('hit=target') }) { throw "click does not pass through to the target window" }
       - name: 循环背景卡住后自愈（每 0.8 秒强制接缝，每 10 秒故意卡一次）
         run: |
+          function Text([int[]]$cp) { -join ($cp | ForEach-Object { [char]$_ }) }
           $log = "$env:LOCALAPPDATA\GPTBootAnimation\log.txt"
           $before = @(Get-Content $log -Encoding UTF8 -ErrorAction SilentlyContinue).Count
           $np = Start-Process notepad -WindowStyle Maximized -PassThru
@@ -171,6 +176,7 @@ jobs:
           if (-not ($new | Where-Object { $_.Contains($healed) })) { throw "self-heal test: loop did not move again after recovery" }
       - name: 待命播放器换失败不影响画面（#7：每换 2 次故意失败 1 次，不许触发重建）
         run: |
+          function Text([int[]]$cp) { -join ($cp | ForEach-Object { [char]$_ }) }
           $log = "$env:LOCALAPPDATA\GPTBootAnimation\log.txt"
           $before = @(Get-Content $log -Encoding UTF8 -ErrorAction SilentlyContinue).Count
           $np = Start-Process notepad -WindowStyle Maximized -PassThru

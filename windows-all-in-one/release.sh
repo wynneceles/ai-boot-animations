@@ -28,6 +28,18 @@ for k in claude gpt antigravity deepseek; do
   # 压缩包里的时间只精确到 2 秒，所以明确拉开 1 分钟
   touch -t "$(date -v-1M +%Y%m%d%H%M.%S)" "$d/intro.mp4" "$d/loop.mp4"
   touch "$d/intro-last.png" "$d/loop-x2.mp4"
+  # GPT 还有第二套「龙娘拔剑」：intro_sword / loop_sword，同样转码、抽最后一帧、做连放两遍
+  if [[ $k == gpt ]]; then
+    for f in intro_sword.mp4 loop_sword.mp4; do [[ -s "$s/$f" ]] || { echo "缺 $s/$f"; exit 1; }; done
+    ffmpeg -v error -y -i "$s/intro_sword.mp4" -c:v libx264 -preset slow -crf 20 -pix_fmt yuv420p -movflags +faststart -c:a aac -b:a 160k "$d/intro_sword.mp4"
+    VDUR=$(ffprobe -v error -select_streams v:0 -show_entries stream=duration -of csv=p=0 "$d/intro_sword.mp4")
+    ffmpeg -v error -y -ss "$(awk -v d="$VDUR" 'BEGIN { print (d > 1 ? d - 1 : 0) }')" -i "$d/intro_sword.mp4" -map 0:v:0 -update 1 "$d/intro_sword-last.png"
+    [[ -s "$d/intro_sword-last.png" ]] || { echo "抽拔剑开屏最后一帧失败"; exit 1; }
+    ffmpeg -v error -y -i "$s/loop_sword.mp4" -c:v libx264 -preset slow -crf 20 -pix_fmt yuv420p -movflags +faststart -an "$d/loop_sword.mp4"
+    ffmpeg -v error -y -stream_loop 1 -i "$s/loop_sword.mp4" -c:v libx264 -preset slow -crf 20 -pix_fmt yuv420p -movflags +faststart -an "$d/loop_sword-x2.mp4"
+    touch -t "$(date -v-1M +%Y%m%d%H%M.%S)" "$d/intro_sword.mp4" "$d/loop_sword.mp4"
+    touch "$d/intro_sword-last.png" "$d/loop_sword-x2.mp4"
+  fi
   echo "$k 素材好了"
 done
 ditto -c -k --norsrc --noextattr --keepParent "$OUT" build/AIBootAnimations-Windows.zip

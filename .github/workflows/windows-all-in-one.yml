@@ -41,6 +41,15 @@ jobs:
             if ($LASTEXITCODE -ne 0 -or -not (Test-Path "$d\intro-last.png") -or (Get-Item "$d\intro-last.png").Length -eq 0) { throw "intro-last.png missing: $k" }
             ffmpeg -v error -y -i "$s\assets\loop.mp4" -c:v libx264 -preset veryfast -crf 23 -pix_fmt yuv420p -an "$d\loop.mp4"
             ffmpeg -v error -y -stream_loop 1 -i "$s\assets\loop.mp4" -c:v libx264 -preset veryfast -crf 23 -pix_fmt yuv420p -an "$d\loop-x2.mp4"
+            if ($k -eq 'gpt') {
+              # GPT second animation set (sword)
+              ffmpeg -v error -y -i "$s\assets\intro_sword.mp4" -c:v libx264 -preset veryfast -crf 23 -pix_fmt yuv420p -c:a aac "$d\intro_sword.mp4"
+              $vd = [double]::Parse((ffprobe -v error -select_streams v:0 -show_entries stream=duration -of csv=p=0 "$d\intro_sword.mp4"), [Globalization.CultureInfo]::InvariantCulture)
+              ffmpeg -v error -y -ss ([Math]::Max(0, $vd - 1)).ToString([Globalization.CultureInfo]::InvariantCulture) -i "$d\intro_sword.mp4" -map 0:v:0 -update 1 "$d\intro_sword-last.png"
+              if (-not (Test-Path "$d\intro_sword-last.png")) { throw "intro_sword-last.png missing" }
+              ffmpeg -v error -y -i "$s\assets\loop_sword.mp4" -c:v libx264 -preset veryfast -crf 23 -pix_fmt yuv420p -an "$d\loop_sword.mp4"
+              ffmpeg -v error -y -stream_loop 1 -i "$s\assets\loop_sword.mp4" -c:v libx264 -preset veryfast -crf 23 -pix_fmt yuv420p -an "$d\loop_sword-x2.mp4"
+            }
           }
           Get-ChildItem windows-all-in-one\assets -Recurse -Filter *.mp4 | Format-Table FullName, Length
       - name: 媒体组件（服务器版 Windows 默认没装）
@@ -97,6 +106,35 @@ jobs:
           $hits = @($new | Where-Object { $_.Contains(' hit=') })
           if ($hits.Count -eq 0) { throw "no snapshot hit-test lines" }
           if ($hits | Where-Object { -not $_.Contains('hit=target') }) { throw "click does not pass through to the target window" }
+      - name: GPT 拔剑开屏 + 开着循环背景换样式（塔罗 → 拔剑 → 塔罗，0.5 秒叠化）
+        run: |
+          function Text([int[]]$cp) { -join ($cp | ForEach-Object { [char]$_ }) }
+          Get-Process AIBootAnimations -ErrorAction SilentlyContinue | Stop-Process -Force
+          $log = "$env:LOCALAPPDATA\AIBootAnimations\log.txt"
+          $exe = "$pwd\windows-all-in-one\AIBootAnimations.exe"
+          $before = @(Get-Content $log -Encoding UTF8 -ErrorAction SilentlyContinue).Count
+          $np = Start-Process notepad -WindowStyle Maximized -PassThru
+          Start-Sleep 3
+          $app = Start-Process $exe -PassThru -ArgumentList "--target-title Notepad --profile gpt --play intro --anim sword --exit-after 16 --shot-at 1,5.8,7.6,9.6,10.2,11,15 --shot-dir `"$pwd\out\sword`""
+          $app | Wait-Process -Timeout 60 -ErrorAction SilentlyContinue; $app | Stop-Process -Force -ErrorAction SilentlyContinue
+          Stop-Process $np -Force
+          $new = @(@(Get-Content $log -Encoding UTF8 -ErrorAction SilentlyContinue) | Select-Object -Skip $before)
+          $new | ForEach-Object { Write-Host $_ }
+          if (-not ($new | Where-Object { $_.Contains('intro_sword.mp4') })) { throw "sword intro not used" }
+          if (-not ($new | Where-Object { $_.Contains('loop_sword-x2.mp4') })) { throw "sword loop not used" }
+          $before = @(Get-Content $log -Encoding UTF8 -ErrorAction SilentlyContinue).Count
+          $np = Start-Process notepad -WindowStyle Maximized -PassThru
+          Start-Sleep 3
+          $app = Start-Process $exe -PassThru -ArgumentList "--target-title Notepad --profile gpt --play loop --switch-loop-at 4,10 --exit-after 16 --shot-at 3.5,4.8,5.2,5.6,6.5,9.5,11,15 --shot-dir `"$pwd\out\loopswap`""
+          $app | Wait-Process -Timeout 60 -ErrorAction SilentlyContinue; $app | Stop-Process -Force -ErrorAction SilentlyContinue
+          Stop-Process $np -Force
+          $new = @(@(Get-Content $log -Encoding UTF8 -ErrorAction SilentlyContinue) | Select-Object -Skip $before)
+          $new | ForEach-Object { Write-Host $_ }
+          $sw = @($new | Where-Object { $_.Contains('[loop-switch] ') }).Count
+          $fade = @($new | Where-Object { $_.Contains('[loop-fade]') }).Count
+          if ($sw -ne 2) { throw "expected 2 loop switches, got $sw" }
+          if ($fade -ne 2) { throw "expected 2 crossfades, got $fade" }
+          if ($new | Where-Object { $_.Contains((Text @(0x81EA,0x52A8,0x6062,0x590D))) }) { throw "loop switch triggered a recovery" }
       - name: 静态背景（直接开背景、开屏放完、跳过开屏三种都要停在最后一帧并关掉播放器）
         run: |
           Get-Process AIBootAnimations -ErrorAction SilentlyContinue | Stop-Process -Force
@@ -163,6 +201,7 @@ jobs:
             foreach ($k in 'claude', 'gpt', 'antigravity', 'deepseek') {
               foreach ($f in 'intro.mp4', 'loop.mp4', 'loop-x2.mp4', 'intro-last.png') { if (-not (Test-Path "$app\assets\$k\$f")) { throw "round ${round}: missing assets\$k\$f" } }
             }
+            foreach ($f in 'intro_sword.mp4', 'loop_sword.mp4', 'loop_sword-x2.mp4', 'intro_sword-last.png') { if (-not (Test-Path "$app\assets\gpt\$f")) { throw "round ${round}: missing assets\gpt\$f" } }
             $v = (Get-ItemProperty $run -Name AIBootAnimations).AIBootAnimations
             if (-not $v.Contains($app)) { throw "round ${round}: Run key points to $v" }
             if (-not (Get-Process AIBootAnimations -ErrorAction SilentlyContinue)) { throw "round ${round}: app not running after install" }

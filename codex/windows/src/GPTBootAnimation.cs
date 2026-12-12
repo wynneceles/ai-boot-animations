@@ -1462,7 +1462,7 @@ namespace GPTBootAnimation
             loopSword = toSword;
             PickLoopFile();
             if (phase == Phase.Done || phase == Phase.Ending) return;
-            if (loopA == null) { Log.W("循环样式换成 " + loopFile + "（循环播放器还没建，建的时候直接用）"); return; }
+            if (loopA == null) { Log.W("[loop-switch-intro] 循环样式换成 " + loopFile + "（循环播放器还没建，建的时候直接用）"); return; }
             if (isStatic) { loopStale = true; Log.W("静态背景盖着，循环样式记成 " + loopFile + "，关掉静态背景后生效"); return; }
             DropCandidate();
             if (!introGone)
@@ -1473,10 +1473,10 @@ namespace GPTBootAnimation
                 DisposePlayer(loopA); DisposePlayer(loopB);
                 loopA = null; loopB = null; activeLoop = null;
                 CreateLoops();
-                Log.W("开屏还没放完，循环样式直接换成 " + loopFile);
+                Log.W("[loop-switch-intro] 开屏还没放完，循环样式直接换成 " + loopFile);
                 return;
             }
-            Log.W("换循环样式 → " + loopFile + "，新画面动起来后 0.5 秒叠化");
+            Log.W("[loop-switch] 换循环样式 → " + loopFile + "，新画面动起来后 0.5 秒叠化");
             styleRetire = true;
             ReplaceLoops(clock.ElapsedMilliseconds);
         }
@@ -1489,7 +1489,7 @@ namespace GPTBootAnimation
                 // 暂停着换了循环样式：新播放器打开后停在第一帧（ScrubbingEnabled 会画出来），照样 0.5 秒叠化过去，不等「继续」
                 if (!styleRetire || !activeLoop.NaturalDuration.HasTimeSpan || now - retireT0 < 500) return;
                 var pr = retiring; retiring = null; styleRetire = false;
-                Log.W("暂停中换循环样式：新样式第一帧已就绪，0.5 秒叠化");
+                Log.W("[loop-fade] 暂停中换循环样式：新样式第一帧已就绪，0.5 秒叠化");
                 var pf = new DoubleAnimation(0, TimeSpan.FromSeconds(0.5));
                 pf.Completed += delegate { DisposePlayer(pr); };
                 pr.BeginAnimation(UIElement.OpacityProperty, pf);
@@ -1501,7 +1501,7 @@ namespace GPTBootAnimation
             if (activeLoop.Position.TotalSeconds < (styleRetire ? 0.5 : 1.0) && now - retireT0 < 20000) return;
             var r = retiring; retiring = null;
             var fade = new DoubleAnimation(0, TimeSpan.FromSeconds(styleRetire ? 0.5 : 0.25));
-            if (styleRetire) Log.W("新循环样式动起来了，0.5 秒叠化");
+            if (styleRetire) Log.W("[loop-fade] 新循环样式动起来了，0.5 秒叠化");
             styleRetire = false;
             fade.Completed += delegate { DisposePlayer(r); };
             r.BeginAnimation(UIElement.OpacityProperty, fade);
