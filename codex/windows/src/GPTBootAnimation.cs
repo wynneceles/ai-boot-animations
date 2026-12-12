@@ -1473,6 +1473,7 @@ namespace GPTBootAnimation
         {
             if (toSword == loopSword) return;
             loopSword = toSword;
+            DropFailRebuild();   // 旧播放器报错排着的重建作废：马上就换成新的了（唤醒类的保留）
             PickLoopFile();
             if (phase == Phase.Done || phase == Phase.Ending) return;
             if (loopA == null) { Log.W("[loop-switch-intro] 循环样式换成 " + loopFile + "（循环播放器还没建，建的时候直接用）"); return; }
@@ -1490,11 +1491,12 @@ namespace GPTBootAnimation
                 return;
             }
             Log.W("[loop-switch] 换循环样式 → " + loopFile + "，新画面动起来后 0.5 秒叠化");
-            if (pendingAt > 0 && pendingWhy == "播放器报错") pendingAt = 0;
             styleRetire = true;
             ReplaceLoops(clock.ElapsedMilliseconds);
             WatchStyleReady();
         }
+
+        void DropFailRebuild() { if (pendingAt > 0 && pendingWhy == "播放器报错") pendingAt = 0; }
 
         void WatchStyleReady()
         {
@@ -1516,6 +1518,7 @@ namespace GPTBootAnimation
                     if (now - retireT0 > 6000 && RebuildLoops("暂停中换循环样式，新播放器 6 秒没打开"))
                     {
                         styleRetire = true; WatchStyleReady();   // 重建出来的还是新样式，照样叠化
+                        DropFailRebuild();
                     }
                     return;
                 }
@@ -2260,11 +2263,8 @@ namespace GPTBootAnimation
             var row = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(22, 0, 0, 4) };
             row.Children.Add(new TextBlock { Text = label, VerticalAlignment = VerticalAlignment.Center, Width = 44 });
             var b = new ComboBox { Width = 140 };
-            for (int i = 0; i < Config.AnimationKeys.Length; i++)
-            {
-                bool ok = Config.Available(Config.AnimationKeys[i], loop);
-                b.Items.Add(new ComboBoxItem { Content = Config.AnimationTitles[i] + (ok ? "" : "（没有素材）"), IsEnabled = ok });
-            }
+            foreach (var t in Config.AnimationTitles) b.Items.Add(new ComboBoxItem { Content = t });
+            b.Tag = loop;
             b.SelectionChanged += delegate
             {
                 if (loading || b.SelectedIndex < 0) return;
@@ -2301,6 +2301,13 @@ namespace GPTBootAnimation
             loading = true;
             var c = app.Config;
             introBox.IsChecked = c.PlayIntro; loopBox.IsChecked = c.LoopBackground; staticBox.IsChecked = c.StaticBackground;
+            foreach (var b in new[] { introAnimBox, loopAnimBox })
+                for (int i = 0; i < Config.AnimationKeys.Length; i++)
+                {
+                    bool ok = Config.Available(Config.AnimationKeys[i], (bool)b.Tag);
+                    var ci = (ComboBoxItem)b.Items[i];
+                    ci.IsEnabled = ok; ci.Content = Config.AnimationTitles[i] + (ok ? "" : "（没有素材）");
+                }
             introAnimBox.SelectedIndex = Array.IndexOf(Config.AnimationKeys, c.EffectiveAnimation);
             loopAnimBox.SelectedIndex = Array.IndexOf(Config.AnimationKeys, c.EffectiveLoopAnimation);
             alphaSlider.Value = c.ResidualAlpha; volSlider.Value = c.IntroVolume;
@@ -2596,8 +2603,7 @@ namespace GPTBootAnimation
             for (int i = 0; i < Config.AnimationKeys.Length; i++)
             {
                 string key = Config.AnimationKeys[i];
-                var it = new WF.ToolStripMenuItem(Config.AnimationTitles[i]) { Tag = (loop ? "loop:" : "intro:") + key, Enabled = Config.Available(key, loop) };
-                if (!it.Enabled) it.Text += "（没有素材）";
+                var it = new WF.ToolStripMenuItem(Config.AnimationTitles[i]) { Tag = (loop ? "loop:" : "intro:") + key };
                 it.Click += delegate { ChooseAnimation(key, loop); };
                 parent.DropDownItems.Add(it); animItems.Add(it);
             }
@@ -2629,6 +2635,10 @@ namespace GPTBootAnimation
             foreach (var it in animItems)
             {
                 string r = (string)it.Tag;
+                // 素材在不在每次打开菜单重算（运行中补回或移走素材也对得上）
+                string k = r.Substring(r.IndexOf(':') + 1); bool lp = r.StartsWith("loop:");
+                it.Enabled = Config.Available(k, lp);
+                it.Text = Config.AnimationTitle(k) + (it.Enabled ? "" : "（没有素材）");
                 it.Checked = r == "intro:" + Config.EffectiveAnimation || r == "loop:" + Config.EffectiveLoopAnimation;
             }
             staticItem.Checked = Config.StaticBackground;

@@ -102,13 +102,27 @@ if ($swordMissing.Count -gt 0) {
     $assets = Get-ChildItem -LiteralPath "$tmp\x" -Recurse -Directory -Filter assets | Select-Object -First 1
     if (-not $assets) { throw "包里没有 assets 目录" }
     foreach ($f in $swordFiles) { if (-not (Test-Path -LiteralPath (Join-Path $assets.FullName $f) -PathType Leaf)) { throw "包里缺 $f" } }
-    # 视频先放、尾图和连放两遍版后放：程序按修改时间判断图片 / 连放版是否过期
-    foreach ($f in @('intro_sword.mp4', 'loop_sword.mp4', 'intro_sword-last.png', 'loop_sword-x2.mp4')) {
-      if ($swordMissing -contains $f) { Copy-Item -LiteralPath (Join-Path $assets.FullName $f) -Destination $gptDir -Force }
-    }
+    # 尾图和连放两遍版是从对应视频做出来的：本地视频跟包里一样（或者本来就缺、这次一起补）才补，
+    # 用户换过自己的 intro_sword / loop_sword 就不补，免得官方的图 / 连放版盖过自己的视频
+    $from = @{ 'intro_sword-last.png' = 'intro_sword.mp4'; 'loop_sword-x2.mp4' = 'loop_sword.mp4' }
+    $copy = @()
+    foreach ($f in @('intro_sword.mp4', 'loop_sword.mp4')) { if ($swordMissing -contains $f) { $copy += $f } }
     foreach ($f in @('intro_sword-last.png', 'loop_sword-x2.mp4')) {
-      $t = Join-Path $gptDir $f
-      if ($swordMissing -contains $f -and (Test-Path -LiteralPath $t)) { (Get-Item -LiteralPath $t).LastWriteTimeUtc = [DateTime]::UtcNow }
+      if (-not ($swordMissing -contains $f)) { continue }
+      $v = $from[$f]
+      if ($copy -contains $v -or (Get-FileHash -LiteralPath (Join-Path $gptDir $v) -Algorithm SHA256).Hash -eq (Get-FileHash -LiteralPath (Join-Path $assets.FullName $v) -Algorithm SHA256).Hash) { $copy += $f }
+      else { Write-Warning "本地的 $v 换过，不补 $f" }
+    }
+    # 先复制成临时名、核对大小再改成正式名：中途失败不会留下下次被当成完整的半截文件。视频先放，派生文件后放（程序按修改时间判断是否过期）
+    foreach ($f in $copy) {
+      $src = Join-Path $assets.FullName $f
+      $part = Join-Path $gptDir ($f + '.' + [guid]::NewGuid().ToString('N') + '.part')
+      try {
+        Copy-Item -LiteralPath $src -Destination $part -Force
+        if ((Get-Item -LiteralPath $part).Length -ne (Get-Item -LiteralPath $src).Length) { throw "复制 $f 不完整" }
+        if ($f -like '*-last.png' -or $f -like '*-x2.mp4') { (Get-Item -LiteralPath $part).LastWriteTimeUtc = [DateTime]::UtcNow.AddMinutes(1) }
+        Move-Item -LiteralPath $part -Destination (Join-Path $gptDir $f) -Force
+      } finally { Remove-Item -LiteralPath $part -Force -ErrorAction SilentlyContinue }
     }
   } catch {
     Write-Warning "没取到 GPT「龙娘拔剑」素材：$($_.Exception.Message)。先接着装，选拔剑时会退回塔罗"
