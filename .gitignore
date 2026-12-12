@@ -5,3 +5,13 @@ claude/windows/assets/*.mp4
 
 # Windows 四合一打包产物（release.sh）
 windows-all-in-one/build/
+
+# 编辑器配置
+.vscode/
+.vs/
+.idea/
+
+# vs配置
+obj/
+*.csproj
+*.sln
