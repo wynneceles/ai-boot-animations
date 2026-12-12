@@ -134,7 +134,9 @@ jobs:
           $fade = @($new | Where-Object { $_.Contains('[loop-fade]') }).Count
           if ($sw -ne 2) { throw "expected 2 loop switches, got $sw" }
           if ($fade -ne 2) { throw "expected 2 crossfades, got $fade" }
-          if ($new | Where-Object { $_.Contains((Text @(0x81EA,0x52A8,0x6062,0x590D))) }) { throw "loop switch triggered a recovery" }
+          $done = @($new | Where-Object { $_.Contains('[loop-fade-done]') }).Count
+          if ($done -ne 2) { throw "expected 2 finished crossfades, got $done" }
+          if ($new | Where-Object { $_.Contains((Text @(0x81EA,0x52A8,0x6062,0x590D,0xFF08))) }) { throw "loop switch triggered a recovery" }
       - name: 静态背景（直接开背景、开屏放完、跳过开屏三种都要停在最后一帧并关掉播放器）
         run: |
           Get-Process AIBootAnimations -ErrorAction SilentlyContinue | Stop-Process -Force

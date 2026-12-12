@@ -118,7 +118,9 @@ jobs:
           $fade = @($new | Where-Object { $_.Contains('[loop-fade]') }).Count
           if ($sw -ne 2) { throw "expected 2 loop switches, got $sw" }
           if ($fade -ne 2) { throw "expected 2 crossfades, got $fade" }
-          if ($new | Where-Object { $_.Contains((Text @(0x81EA,0x52A8,0x6062,0x590D))) }) { throw "loop switch triggered a recovery" }
+          $done = @($new | Where-Object { $_.Contains('[loop-fade-done]') }).Count
+          if ($done -ne 2) { throw "expected 2 finished crossfades, got $done" }
+          if ($new | Where-Object { $_.Contains((Text @(0x81EA,0x52A8,0x6062,0x590D,0xFF08))) }) { throw "loop switch triggered a recovery" }
       - name: 开屏还没放完就换循环样式（开屏塔罗，6 秒时循环换成拔剑，接上的必须是拔剑循环）
         run: |
           function Text([int[]]$cp) { -join ($cp | ForEach-Object { [char]$_ }) }
@@ -133,7 +135,7 @@ jobs:
           $new | ForEach-Object { Write-Host $_ }
           if (-not ($new | Where-Object { $_.Contains('[loop-switch-intro]') -and $_.Contains('loop_sword') })) { throw "loop style not switched during intro" }
           if (-not ($new | Where-Object { $_.Contains((Text @(0x63A5,0x5FAA,0x73AF,0x6BB5))) })) { throw "intro never handed off to loop" }
-          if ($new | Where-Object { $_.Contains((Text @(0x81EA,0x52A8,0x6062,0x590D))) }) { throw "switch during intro triggered a recovery" }
+          if ($new | Where-Object { $_.Contains((Text @(0x81EA,0x52A8,0x6062,0x590D,0xFF08))) }) { throw "switch during intro triggered a recovery" }
       - name: 跳过开屏
         run: |
           $np = Start-Process notepad -WindowStyle Maximized -PassThru

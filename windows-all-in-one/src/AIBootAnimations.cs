@@ -91,6 +91,14 @@ namespace AIBootAnimations
         public Subtitle[] SwordSubtitles;
         public bool HasAnim(string k) { return AnimKeys != null && Array.IndexOf(AnimKeys, k) >= 0; }
         public string AnimTitle(string k) { int i = AnimKeys == null ? -1 : Array.IndexOf(AnimKeys, k); return i >= 0 ? AnimTitles[i] : k; }
+        /// 这一套的素材在不在（塔罗是原版，总在）
+        public bool AnimAvailable(string k, bool loop)
+        {
+            if (k != "sword") return true;
+            if (!HasAnim("sword")) return false;
+            Func<string, bool> has = delegate (string f) { return File.Exists(Path.Combine(AssetsDir, f)); };
+            return loop ? has("loop_sword-x2.mp4") || has("loop_sword.mp4") : has("intro_sword.mp4");
+        }
 
         // ── 运行时状态 ──
         public Show Current;                                   // 正在播放的那一场
@@ -436,9 +444,8 @@ namespace AIBootAnimations
         {
             var a = Of(p);
             // 选了拔剑但素材不在（换了自己的动画、或老安装包）：整套按塔罗来
-            bool sword = p.HasAnim("sword") && a.Animation == "sword" && File.Exists(Path.Combine(p.AssetsDir, "intro_sword.mp4"));
-            bool loopSword = p.HasAnim("sword") && a.LoopAnimation == "sword"
-                && (File.Exists(Path.Combine(p.AssetsDir, "loop_sword-x2.mp4")) || File.Exists(Path.Combine(p.AssetsDir, "loop_sword.mp4")));
+            bool sword = a.Animation == "sword" && p.AnimAvailable("sword", false);
+            bool loopSword = a.LoopAnimation == "sword" && p.AnimAvailable("sword", true);
             return new Config
             {
                 Sword = sword, LoopSword = loopSword,
@@ -534,8 +541,10 @@ namespace AIBootAnimations
             a.Subtitles = Subs(d, "subtitles", a.Subtitles);
             a.Animation = Anim(d, "animation", a.Animation);
             a.LoopAnimation = Anim(d, "loopAnimation", a.Animation); // 没有这一项：循环跟开屏同一套
-            a.SwordFadeStartSeconds = D(d, "swordFadeStartSeconds", a.SwordFadeStartSeconds);
-            a.SwordFadeDurationSeconds = D(d, "swordFadeDurationSeconds", a.SwordFadeDurationSeconds);
+            // 手改坏了（负数、NaN、Infinity、太大）就用默认值：Infinity 会让淡出永远走不完
+            double fs = D(d, "swordFadeStartSeconds", a.SwordFadeStartSeconds), fd = D(d, "swordFadeDurationSeconds", a.SwordFadeDurationSeconds);
+            if (fs >= 0 && fs <= 60) a.SwordFadeStartSeconds = fs;
+            if (fd >= 0.05 && fd <= 10) a.SwordFadeDurationSeconds = fd;
             a.SwordSubtitles = Subs(d, "swordSubtitles", a.SwordSubtitles);
         }
 
@@ -1190,6 +1199,8 @@ namespace AIBootAnimations
         readonly List<Subtitle> introSubs;
         bool loopSword;
         bool styleRetire;            // 这次撤旧画面是换循环样式：新画面走 0.5 秒就开始 0.5 秒叠化
+        long styleReadyMs = -1;      // 换样式的新播放器打开（停在第一帧可画）的时间；暂停中叠化按它计时
+        MediaElement fadingOut;      // 正在淡出的旧画面（淡完才释放；中途又换样式 / 收场时直接释放）
         bool loopStale;              // 静态背景期间换了循环样式，还没关掉的旧播放器是旧样式
         bool alphaEaseIn;            // 拔剑版透出：先慢后快（跟着剑光）
         MediaElement handFrom, handTo; DateTime handT0;
@@ -1993,6 +2004,7 @@ namespace AIBootAnimations
         /// 换一对新的循环播放器：屏幕上正看到的旧画面先盖在最上面，新的动起来后 CheckRetire 再淡掉它
         void ReplaceLoops(long now)
         {
+            if (fadingOut != null) { var f = fadingOut; fadingOut = null; f.BeginAnimation(UIElement.OpacityProperty, null); DisposePlayer(f); }
             // 正在接缝的话，屏幕上看到的是还盖着的旧播放器，留它盖着；
             // 上一次重建的新播放器还没动起来、旧画面还盖着的话，屏幕上看到的是那个旧画面，继续让它盖着
             var old = retiring != null ? retiring : swapFrom != null ? swapFrom : activeLoop;
@@ -2040,8 +2052,18 @@ namespace AIBootAnimations
                 return;
             }
             L("[loop-switch] 换循环样式 → " + loopFile + "，新画面动起来后 0.5 秒叠化");
+            if (pendingAt > 0 && pendingWhy == "播放器报错") pendingAt = 0;
             styleRetire = true;
             ReplaceLoops(clock.ElapsedMilliseconds);
+            WatchStyleReady();
+        }
+
+        void WatchStyleReady()
+        {
+            styleReadyMs = -1;
+            var na = loopA;
+            if (na == null) return;
+            na.MediaOpened += delegate { if (loopA == na && styleRetire) styleReadyMs = clock.ElapsedMilliseconds; };
         }
 
         void CheckRetire(long now)
@@ -2050,11 +2072,21 @@ namespace AIBootAnimations
             if (paused)
             {
                 // 暂停着换了循环样式：新播放器打开后停在第一帧（ScrubbingEnabled 会画出来），照样 0.5 秒叠化过去，不等「继续」
-                if (!styleRetire || !activeLoop.NaturalDuration.HasTimeSpan || now - retireT0 < 500) return;
-                var pr = retiring; retiring = null; styleRetire = false;
+                if (!styleRetire) return;
+                if (styleReadyMs < 0)
+                {
+                    if (now - retireT0 > 6000 && RebuildLoops("暂停中换循环样式，新播放器 6 秒没打开"))
+                    {
+                        styleRetire = true; WatchStyleReady();   // 重建出来的还是新样式，照样叠化
+                    }
+                    return;
+                }
+                if (now - styleReadyMs < 300) return;   // 刚打开、定位到第一帧还要一点时间才画出来
+                var pr = retiring; retiring = null; styleRetire = false; fadingOut = pr;
                 L("[loop-fade] 暂停中换循环样式：新样式第一帧已就绪，0.5 秒叠化");
                 var pf = new DoubleAnimation(0, TimeSpan.FromSeconds(0.5));
-                pf.Completed += delegate { DisposePlayer(pr); };
+                pf.Completed += delegate { if (fadingOut == pr) fadingOut = null; DisposePlayer(pr); };
+                pf.Completed += delegate { L("[loop-fade-done] 旧样式淡出完成"); };
                 pr.BeginAnimation(UIElement.OpacityProperty, pf);
                 return;
             }
@@ -2064,9 +2096,16 @@ namespace AIBootAnimations
             if (activeLoop.Position.TotalSeconds < (styleRetire ? 0.5 : 1.0) && now - retireT0 < 20000) return;
             var r = retiring; retiring = null;
             var fade = new DoubleAnimation(0, TimeSpan.FromSeconds(styleRetire ? 0.5 : 0.25));
-            if (styleRetire) L("[loop-fade] 新循环样式动起来了，0.5 秒叠化");
+            bool styled = styleRetire;
+            if (styled) L("[loop-fade] 新循环样式动起来了，0.5 秒叠化");
             styleRetire = false;
-            fade.Completed += delegate { DisposePlayer(r); };
+            fadingOut = r;
+            fade.Completed += delegate
+            {
+                if (fadingOut == r) fadingOut = null;
+                DisposePlayer(r);
+                if (styled) L("[loop-fade-done] 旧样式淡出完成");
+            };
             r.BeginAnimation(UIElement.OpacityProperty, fade);
         }
 
@@ -2584,7 +2623,7 @@ namespace AIBootAnimations
             hooks.Clear();
             try { SystemEvents.SessionSwitch -= onSession; SystemEvents.DisplaySettingsChanged -= onDisplay; } catch { }
             DropCandidate();
-            foreach (var m in new[] { intro, loopA, loopB, retiring })
+            foreach (var m in new[] { intro, loopA, loopB, retiring, fadingOut })
                 if (m != null) { try { m.Stop(); m.Close(); } catch { } }
             try { CloseSurface(); }
             catch (Exception ex) { L("关浮层出错：" + ex.Message); }
@@ -2682,14 +2721,14 @@ namespace AIBootAnimations
             bool autoHidden = (active & AutoHidden) != 0;
             // 四合一默认「浅色」走逐像素窗口，不经 waitFrame：循环还没出过画面时也算交接中，免得停在空画面上
             bool handoffPending = !hidden && (waitFrame || stillLeaving || (introGone && !loopFramed));
-            bool autoDefer = !introGone || retiring != null || swapFrom != null || handoffPending;
+            bool autoDefer = !introGone || (retiring != null && !(paused && styleRetire)) || swapFrom != null || handoffPending;
             bool want = autoHidden || (userPaused && !handoffPending) || (active != 0 && !autoDefer);
             if (want == paused) return;
             if (want)
             {
                 if (swapFrom != null && swapFrom != intro) FinishSwap();   // 正在接缝：先接完（开屏还盖着等循环出帧时留它盖着，继续后再撤）
                 if (handTo != null) { handTo.Pause(); handTo.Position = TimeSpan.Zero; handFrom = null; handTo = null; } // 正在重叠交接：新的退回待命
-                foreach (var m in new[] { intro, loopA, loopB, retiring }) // retiring：重建时还盖在最上面的旧画面（只有手动暂停会赶上它，自动暂停等重建完）
+                foreach (var m in new[] { intro, loopA, loopB, retiring, fadingOut }) // retiring：重建时还盖在最上面的旧画面（只有手动暂停会赶上它，自动暂停等重建完）
                     if (m != null) { try { m.Pause(); } catch { } }
                 paused = true;
             }
@@ -2796,7 +2835,11 @@ namespace AIBootAnimations
         {
             row.Children.Add(new TextBlock { Text = label, FontSize = 12, Foreground = new SolidColorBrush(Color.FromRgb(0x6B, 0x72, 0x80)), VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 6, 0) });
             var b = new ComboBox { Width = 104, FontSize = 12, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 16, 0) };
-            foreach (var t in p.AnimTitles) b.Items.Add(t);
+            for (int i = 0; i < p.AnimKeys.Length; i++)
+            {
+                bool ok = p.AnimAvailable(p.AnimKeys[i], loop);
+                b.Items.Add(new ComboBoxItem { Content = p.AnimTitles[i] + (ok ? "" : "（没有素材）"), IsEnabled = ok });
+            }
             b.SelectionChanged += delegate
             {
                 if (loading || b.SelectedIndex < 0) return;
@@ -3055,8 +3098,9 @@ namespace AIBootAnimations
                 ComboBox[] ab;
                 if (animBoxes.TryGetValue(p, out ab))
                 {
-                    ab[0].SelectedIndex = Array.IndexOf(p.AnimKeys, s.Of(p).Animation);
-                    ab[1].SelectedIndex = Array.IndexOf(p.AnimKeys, s.Of(p).LoopAnimation);
+                    var cf = s.ConfigFor(p);
+                    ab[0].SelectedIndex = cf.Sword ? 1 : 0;
+                    ab[1].SelectedIndex = cf.LoopSword ? 1 : 0;
                 }
             }
             introBox.IsChecked = s.PlayIntro;
@@ -3548,8 +3592,8 @@ namespace AIBootAnimations
         WF.ToolStripMenuItem WithChoices(Profile p, WF.ToolStripMenuItem toggle, string title, bool loop)
         {
             if (p.AnimKeys == null) return toggle;
-            var a = Settings.Of(p);
-            string cur = loop ? a.LoopAnimation : a.Animation;
+            var cfg = Settings.ConfigFor(p);   // 按实际在用的显示：选了拔剑但素材不在 = 塔罗
+            string cur = (loop ? cfg.LoopSword : cfg.Sword) ? "sword" : "tarot";
             string t = p.AnimTitle(cur);
             var parent = new WF.ToolStripMenuItem(title + "：" + (t.Length > 2 ? t.Substring(2) : t)) { Checked = toggle.Checked };
             parent.DropDownItems.Add(toggle);
@@ -3557,7 +3601,8 @@ namespace AIBootAnimations
             for (int i = 0; i < p.AnimKeys.Length; i++)
             {
                 string key = p.AnimKeys[i];
-                var it = new WF.ToolStripMenuItem(p.AnimTitles[i]) { Checked = key == cur };
+                bool ok = p.AnimAvailable(key, loop);
+                var it = new WF.ToolStripMenuItem(p.AnimTitles[i] + (ok ? "" : "（没有素材）")) { Checked = key == cur, Enabled = ok };
                 it.Click += delegate { ChooseAnimation(p, key, loop); };
                 parent.DropDownItems.Add(it);
             }
