@@ -1,0 +1,96 @@
+﻿2026-12-12 11:16:55.677 渲染显卡：让 Windows 决定（默认）
+2026-12-12 11:16:55.728 启动 --render-subtitle D:\a\ai-boot-animations\ai-boot-animations\codex\docs\preview.jpg D:\a\ai-boot-animations\ai-boot-animations\out\sub1.png 1  程序目录 D:\a\ai-boot-animations\ai-boot-animations\build\  缩放模式 每块屏单独缩放 V2（之前=0）  显卡渲染等级 2  浮层 hosted
+2026-12-12 11:16:57.903 字幕渲染到 D:\a\ai-boot-animations\ai-boot-animations\out\sub1.png  字体=./#Libre Bodoni
+2026-12-12 11:16:58.798 渲染显卡：让 Windows 决定（默认）
+2026-12-12 11:16:58.847 启动 --render-subtitle D:\a\ai-boot-animations\ai-boot-animations\codex\docs\preview.jpg D:\a\ai-boot-animations\ai-boot-animations\out\sub2.png 2  程序目录 D:\a\ai-boot-animations\ai-boot-animations\build\  缩放模式 每块屏单独缩放 V2（之前=0）  显卡渲染等级 2  浮层 hosted
+2026-12-12 11:16:59.675 字幕渲染到 D:\a\ai-boot-animations\ai-boot-animations\out\sub2.png  字体=./#Libre Bodoni
+2026-12-12 11:17:03.282 渲染显卡：让 Windows 决定（默认）
+2026-12-12 11:17:03.330 启动 --target-title Notepad --play intro --exit-after 27 --shot-at 1,5,9.5,11.6,13,18,21,26 --shot-dir D:\a\ai-boot-animations\ai-boot-animations\out\intro  程序目录 D:\a\ai-boot-animations\ai-boot-animations\build\  缩放模式 每块屏单独缩放 V2（之前=0）  显卡渲染等级 2  浮层 hosted
+2026-12-12 11:17:03.609 开屏：intro.mp4
+2026-12-12 11:17:03.609 循环段：重叠交接（loop-x2.mp4）
+2026-12-12 11:17:04.307 浮层样式 0x8090080 layered=1 mode=hosted
+2026-12-12 11:17:04.343 打开开屏动画，窗口 852082 (0,0 1024x720)
+2026-12-12 11:17:05.398 截图 D:\a\ai-boot-animations\ai-boot-animations\out\intro\shot_01.0.png  播放阶段=Intro 透明度=0.00 样式=0x8090080 中心点击落到=目标窗口 hit=target
+2026-12-12 11:17:07.975 开始播放开屏动画（第一帧已就绪）
+2026-12-12 11:17:09.530 截图 D:\a\ai-boot-animations\ai-boot-animations\out\intro\shot_05.0.png  播放阶段=Intro 透明度=1.00 样式=0x8090080 中心点击落到=浮层 hit=overlay
+2026-12-12 11:17:11.228 字幕 1 出现，视频时间 3.207
+2026-12-12 11:17:14.045 截图 D:\a\ai-boot-animations\ai-boot-animations\out\intro\shot_09.5.png  播放阶段=Intro 透明度=1.00 样式=0x8090080 中心点击落到=浮层 hit=overlay
+2026-12-12 11:17:15.221 字幕 1 消失，视频时间 7.201
+2026-12-12 11:17:16.090 截图 D:\a\ai-boot-animations\ai-boot-animations\out\intro\shot_11.6.png  播放阶段=Intro 透明度=1.00 样式=0x8090080 中心点击落到=浮层 hit=overlay
+2026-12-12 11:17:16.684 字幕 2 出现，视频时间 8.665
+2026-12-12 11:17:17.515 截图 D:\a\ai-boot-animations\ai-boot-animations\out\intro\shot_13.0.png  播放阶段=Intro 透明度=1.00 样式=0x8090080 中心点击落到=浮层 hit=overlay
+2026-12-12 11:17:19.427 进入循环帧，透出界面
+2026-12-12 11:17:19.631 字幕 2 消失，视频时间 11.611
+2026-12-12 11:17:22.437 截图 D:\a\ai-boot-animations\ai-boot-animations\out\intro\shot_18.0.png  播放阶段=Revealed 透明度=0.25 样式=0x80900A0 中心点击落到=目标窗口 hit=target
+2026-12-12 11:17:25.550 截图 D:\a\ai-boot-animations\ai-boot-animations\out\intro\shot_21.0.png  播放阶段=Revealed 透明度=0.25 样式=0x80900A0 中心点击落到=目标窗口 hit=target
+2026-12-12 11:17:28.339 开屏放完，接循环段
+2026-12-12 11:17:30.450 截图 D:\a\ai-boot-animations\ai-boot-animations\out\intro\shot_26.0.png  播放阶段=Revealed 透明度=0.25 样式=0x80900A0 中心点击落到=目标窗口 hit=target
+2026-12-12 11:17:31.443 播放结束
+2026-12-12 11:17:31.444 测试结束
+2026-12-12 11:17:35.311 渲染显卡：让 Windows 决定（默认）
+2026-12-12 11:17:35.357 启动 --target-title Notepad --play intro --anim sword --exit-after 18 --shot-at 1,5.8,7.6,9.6,10.2,11,16 --shot-dir D:\a\ai-boot-animations\ai-boot-animations\out\sword  程序目录 D:\a\ai-boot-animations\ai-boot-animations\build\  缩放模式 每块屏单独缩放 V2（之前=0）  显卡渲染等级 2  浮层 hosted
+2026-12-12 11:17:35.566 开屏：intro_sword.mp4
+2026-12-12 11:17:35.567 循环段：重叠交接（loop_sword-x2.mp4）
+2026-12-12 11:17:35.627 浮层样式 0x8090080 layered=1 mode=hosted
+2026-12-12 11:17:35.633 打开开屏动画，窗口 393522 (0,0 1024x720)
+2026-12-12 11:17:36.781 截图 D:\a\ai-boot-animations\ai-boot-animations\out\sword\shot_01.0.png  播放阶段=Intro 透明度=0.00 样式=0x8090080 中心点击落到=目标窗口 hit=target
+2026-12-12 11:17:38.168 开始播放开屏动画（第一帧已就绪）
+2026-12-12 11:17:41.546 截图 D:\a\ai-boot-animations\ai-boot-animations\out\sword\shot_05.8.png  播放阶段=Intro 透明度=1.00 样式=0x8090080 中心点击落到=浮层 hit=overlay
+2026-12-12 11:17:43.453 截图 D:\a\ai-boot-animations\ai-boot-animations\out\sword\shot_07.6.png  播放阶段=Intro 透明度=1.00 样式=0x8090080 中心点击落到=浮层 hit=overlay
+2026-12-12 11:17:43.453 字幕 1 出现，视频时间 5.124
+2026-12-12 11:17:44.946 字幕 1 消失，视频时间 6.615
+2026-12-12 11:17:45.340 截图 D:\a\ai-boot-animations\ai-boot-animations\out\sword\shot_09.6.png  播放阶段=Intro 透明度=1.00 样式=0x8090080 中心点击落到=浮层 hit=overlay
+2026-12-12 11:17:45.340 字幕 2 出现，视频时间 7.011
+2026-12-12 11:17:46.022 截图 D:\a\ai-boot-animations\ai-boot-animations\out\sword\shot_10.2.png  播放阶段=Intro 透明度=1.00 样式=0x8090080 中心点击落到=浮层 hit=overlay
+2026-12-12 11:17:46.633 字幕 2 消失，视频时间 8.303
+2026-12-12 11:17:46.831 截图 D:\a\ai-boot-animations\ai-boot-animations\out\sword\shot_11.0.png  播放阶段=Intro 透明度=1.00 样式=0x8090080 中心点击落到=浮层 hit=overlay
+2026-12-12 11:17:47.737 进入循环帧，透出界面
+2026-12-12 11:17:51.848 截图 D:\a\ai-boot-animations\ai-boot-animations\out\sword\shot_16.0.png  播放阶段=Revealed 透明度=0.25 样式=0x80900A0 中心点击落到=目标窗口 hit=target
+2026-12-12 11:17:53.713 播放结束
+2026-12-12 11:17:53.715 测试结束
+2026-12-12 11:17:57.592 渲染显卡：让 Windows 决定（默认）
+2026-12-12 11:17:57.637 启动 --target-title Notepad --play loop --switch-loop-at 4,10 --exit-after 16 --shot-at 3.5,4.8,5.2,5.6,6.5,9.5,11,15 --shot-dir D:\a\ai-boot-animations\ai-boot-animations\out\loopswap  程序目录 D:\a\ai-boot-animations\ai-boot-animations\build\  缩放模式 每块屏单独缩放 V2（之前=0）  显卡渲染等级 2  浮层 hosted
+2026-12-12 11:17:57.846 循环段：重叠交接（loop-x2.mp4）
+2026-12-12 11:17:57.899 浮层样式 0x80900A0 layered=1 mode=hosted
+2026-12-12 11:17:57.899 直接开启循环背景，窗口 459058
+2026-12-12 11:18:01.576 截图 D:\a\ai-boot-animations\ai-boot-animations\out\loopswap\shot_03.5.png  播放阶段=Revealed 透明度=0.25 样式=0x80900A0 中心点击落到=目标窗口 hit=target
+2026-12-12 11:18:02.010 测试：切到 sword
+2026-12-12 11:18:02.012 循环段：重叠交接（loop_sword-x2.mp4）
+2026-12-12 11:18:02.012 [loop-switch] 换循环样式 → loop_sword-x2.mp4，新画面动起来后 0.5 秒叠化
+2026-12-12 11:18:02.849 截图 D:\a\ai-boot-animations\ai-boot-animations\out\loopswap\shot_04.8.png  播放阶段=Revealed 透明度=0.25 样式=0x80900A0 中心点击落到=目标窗口 hit=target
+2026-12-12 11:18:02.850 [loop-fade] 新循环样式动起来了，0.5 秒叠化
+2026-12-12 11:18:03.238 截图 D:\a\ai-boot-animations\ai-boot-animations\out\loopswap\shot_05.2.png  播放阶段=Revealed 透明度=0.25 样式=0x80900A0 中心点击落到=目标窗口 hit=target
+2026-12-12 11:18:03.333 [loop-fade-done] 旧样式淡出完成
+2026-12-12 11:18:03.620 截图 D:\a\ai-boot-animations\ai-boot-animations\out\loopswap\shot_05.6.png  播放阶段=Revealed 透明度=0.25 样式=0x80900A0 中心点击落到=目标窗口 hit=target
+2026-12-12 11:18:04.571 截图 D:\a\ai-boot-animations\ai-boot-animations\out\loopswap\shot_06.5.png  播放阶段=Revealed 透明度=0.25 样式=0x80900A0 中心点击落到=目标窗口 hit=target
+2026-12-12 11:18:07.487 截图 D:\a\ai-boot-animations\ai-boot-animations\out\loopswap\shot_09.5.png  播放阶段=Revealed 透明度=0.25 样式=0x80900A0 中心点击落到=目标窗口 hit=target
+2026-12-12 11:18:07.925 测试：切到 tarot
+2026-12-12 11:18:07.926 循环段：重叠交接（loop-x2.mp4）
+2026-12-12 11:18:07.926 [loop-switch] 换循环样式 → loop-x2.mp4，新画面动起来后 0.5 秒叠化
+2026-12-12 11:18:08.768 [loop-fade] 新循环样式动起来了，0.5 秒叠化
+2026-12-12 11:18:09.061 截图 D:\a\ai-boot-animations\ai-boot-animations\out\loopswap\shot_11.0.png  播放阶段=Revealed 透明度=0.25 样式=0x80900A0 中心点击落到=目标窗口 hit=target
+2026-12-12 11:18:09.253 [loop-fade-done] 旧样式淡出完成
+2026-12-12 11:18:13.114 截图 D:\a\ai-boot-animations\ai-boot-animations\out\loopswap\shot_15.0.png  播放阶段=Revealed 透明度=0.25 样式=0x80900A0 中心点击落到=目标窗口 hit=target
+2026-12-12 11:18:13.210 循环交接（第 1 次）：错位 143ms，下次提前 143ms
+2026-12-12 11:18:14.002 播放结束
+2026-12-12 11:18:14.004 测试结束
+2026-12-12 11:18:17.869 渲染显卡：让 Windows 决定（默认）
+2026-12-12 11:18:17.913 启动 --target-title Notepad --play intro --switch-loop-at 6 --exit-after 22 --shot-at 5,14,20 --shot-dir D:\a\ai-boot-animations\ai-boot-animations\out\introswap  程序目录 D:\a\ai-boot-animations\ai-boot-animations\build\  缩放模式 每块屏单独缩放 V2（之前=0）  显卡渲染等级 2  浮层 hosted
+2026-12-12 11:18:18.130 开屏：intro.mp4
+2026-12-12 11:18:18.131 循环段：重叠交接（loop-x2.mp4）
+2026-12-12 11:18:18.190 浮层样式 0x8090080 layered=1 mode=hosted
+2026-12-12 11:18:18.196 打开开屏动画，窗口 590128 (0,0 1024x720)
+2026-12-12 11:18:20.707 开始播放开屏动画（第一帧已就绪）
+2026-12-12 11:18:23.467 截图 D:\a\ai-boot-animations\ai-boot-animations\out\introswap\shot_05.0.png  播放阶段=Intro 透明度=1.00 样式=0x8090080 中心点击落到=浮层 hit=overlay
+2026-12-12 11:18:24.038 字幕 1 出现，视频时间 3.209
+2026-12-12 11:18:24.285 测试：切到 sword
+2026-12-12 11:18:24.287 循环段：重叠交接（loop_sword-x2.mp4）
+2026-12-12 11:18:24.289 [loop-switch-intro] 开屏还没放完，循环样式直接换成 loop_sword-x2.mp4
+2026-12-12 11:18:28.041 字幕 1 消失，视频时间 7.212
+2026-12-12 11:18:29.479 字幕 2 出现，视频时间 8.650
+2026-12-12 11:18:32.243 进入循环帧，透出界面
+2026-12-12 11:18:32.407 截图 D:\a\ai-boot-animations\ai-boot-animations\out\introswap\shot_14.0.png  播放阶段=Revealed 透明度=1.00 样式=0x80900A0 中心点击落到=目标窗口 hit=target
+2026-12-12 11:18:32.430 字幕 2 消失，视频时间 11.601
+2026-12-12 11:18:38.383 截图 D:\a\ai-boot-animations\ai-boot-animations\out\introswap\shot_20.0.png  播放阶段=Revealed 透明度=0.25 样式=0x80900A0 中心点击落到=目标窗口 hit=target
+2026-12-12 11:18:40.276 播放结束
+2026-12-12 11:18:40.276 测试结束
