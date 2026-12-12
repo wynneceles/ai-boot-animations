@@ -7,7 +7,7 @@ $ErrorActionPreference = 'Stop'
 $ProgressPreference = 'SilentlyContinue'
 [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
 # Shares the repo with the single editions and the Mac all-in-one, so pin the tag here. Bump it with every release.
-$tag = 'aio-win-v1.0.0'
+$tag = 'aio-win-v1.1.0'
 $url = "https://github.com/wynneceles/ai-boot-animations/releases/download/$tag/AIBootAnimations-Windows.zip"
 if ($env:GBA_ZIP_URL) { $url = $env:GBA_ZIP_URL }
 function Test-Writable([string]$p) {

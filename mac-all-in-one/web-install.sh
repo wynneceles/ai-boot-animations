@@ -4,7 +4,7 @@
 # 从 GitHub Releases 下载编好的通用版程序（Apple 芯片 / Intel 都能用），再走 install.sh 安装
 set -e
 # 和 Claude 版共用一个仓库：Claude 版占着 releases/latest，四合一固定指向自己的版本号（发新版时改这里）
-TAG="aio-v1.1.0"
+TAG="aio-v1.2.0"
 URL="https://github.com/wynneceles/ai-boot-animations/releases/download/$TAG/AIBootAnimations.zip"
 [[ "$(uname)" == Darwin ]] || { echo "只支持 macOS"; exit 1; }
 MAJOR=$(sw_vers -productVersion | cut -d. -f1)

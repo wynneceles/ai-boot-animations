@@ -5,7 +5,7 @@
 set -e
 setopt pipefail
 # 和其他版本共用一个仓库：固定指向自己的版本号（发新版时与 VERSION 同步修改）
-TAG="wallpaper-v1.0.2"
+TAG="wallpaper-v1.1.0"
 VER="${TAG#wallpaper-v}"
 [[ "$VER" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "错误：版本号格式无效（$VER）" >&2; exit 1; }
 URL="https://github.com/wynneceles/ai-boot-animations/releases/download/$TAG/AIWallpaper-mac-v$VER.zip"
