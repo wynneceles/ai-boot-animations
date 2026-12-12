@@ -26,6 +26,13 @@ jobs:
           if ($LASTEXITCODE -ne 0 -or -not (Test-Path codex\windows\assets\intro-last.png) -or (Get-Item codex\windows\assets\intro-last.png).Length -eq 0) { throw "intro-last.png missing" }
           ffmpeg -v error -y -i codex\assets\loop.mp4 -c:v libx264 -preset veryfast -crf 23 -pix_fmt yuv420p -an codex\windows\assets\loop.mp4
           ffmpeg -v error -y -stream_loop 1 -i codex\assets\loop.mp4 -c:v libx264 -preset veryfast -crf 23 -pix_fmt yuv420p -an codex\windows\assets\loop-x2.mp4
+          # 拔剑那套
+          ffmpeg -v error -y -i codex\assets\intro_sword.mp4 -c:v libx264 -preset veryfast -crf 23 -pix_fmt yuv420p -c:a aac codex\windows\assets\intro_sword.mp4
+          $vd = [double]::Parse((ffprobe -v error -select_streams v:0 -show_entries stream=duration -of csv=p=0 codex\windows\assets\intro_sword.mp4), [Globalization.CultureInfo]::InvariantCulture)
+          ffmpeg -v error -y -ss ([Math]::Max(0, $vd - 1)).ToString([Globalization.CultureInfo]::InvariantCulture) -i codex\windows\assets\intro_sword.mp4 -map 0:v:0 -update 1 codex\windows\assets\intro_sword-last.png
+          if (-not (Test-Path codex\windows\assets\intro_sword-last.png)) { throw "intro_sword-last.png missing" }
+          ffmpeg -v error -y -i codex\assets\loop_sword.mp4 -c:v libx264 -preset veryfast -crf 23 -pix_fmt yuv420p -an codex\windows\assets\loop_sword.mp4
+          ffmpeg -v error -y -stream_loop 1 -i codex\assets\loop_sword.mp4 -c:v libx264 -preset veryfast -crf 23 -pix_fmt yuv420p -an codex\windows\assets\loop_sword-x2.mp4
           Get-ChildItem codex\windows\assets
       - name: 媒体组件（服务器版 Windows 默认没装）
         continue-on-error: true
@@ -80,6 +87,50 @@ jobs:
           $app = Start-Process build\GPTBootAnimation.exe -PassThru -ArgumentList "--target-title Notepad --play intro --exit-after 27 --shot-at 1,5,9.5,11.6,13,18,21,26 --shot-dir `"$pwd\out\intro`"" 
           $app | Wait-Process -Timeout 60 -ErrorAction SilentlyContinue; $app | Stop-Process -Force -ErrorAction SilentlyContinue
           Stop-Process $np -Force
+      - name: 拔剑开屏（完整，接拔剑循环）
+        run: |
+          $log = "$env:LOCALAPPDATA\GPTBootAnimation\log.txt"
+          $before = @(Get-Content $log -Encoding UTF8 -ErrorAction SilentlyContinue).Count
+          $np = Start-Process notepad -WindowStyle Maximized -PassThru
+          Start-Sleep 3
+          $app = Start-Process build\GPTBootAnimation.exe -PassThru -ArgumentList "--target-title Notepad --play intro --anim sword --exit-after 18 --shot-at 1,5.8,7.6,9.6,10.2,11,16 --shot-dir `"$pwd\out\sword`"" 
+          $app | Wait-Process -Timeout 60 -ErrorAction SilentlyContinue; $app | Stop-Process -Force -ErrorAction SilentlyContinue
+          Stop-Process $np -Force
+          $new = @(@(Get-Content $log -Encoding UTF8 -ErrorAction SilentlyContinue) | Select-Object -Skip $before)
+          $new | ForEach-Object { Write-Host $_ }
+          if (-not ($new | Where-Object { $_.Contains('intro_sword.mp4') })) { throw "sword intro not used" }
+          if (-not ($new | Where-Object { $_.Contains('loop_sword-x2.mp4') })) { throw "sword loop not used" }
+          if (-not ($new | Where-Object { $_.Contains('进入循环帧') })) { throw "never revealed" }
+      - name: 开着循环背景换样式（塔罗 → 拔剑 → 塔罗，0.5 秒叠化）
+        run: |
+          $log = "$env:LOCALAPPDATA\GPTBootAnimation\log.txt"
+          $before = @(Get-Content $log -Encoding UTF8 -ErrorAction SilentlyContinue).Count
+          $np = Start-Process notepad -WindowStyle Maximized -PassThru
+          Start-Sleep 3
+          $app = Start-Process build\GPTBootAnimation.exe -PassThru -ArgumentList "--target-title Notepad --play loop --switch-loop-at 4,10 --exit-after 16 --shot-at 3.5,4.8,5.2,5.6,6.5,9.5,11,15 --shot-dir `"$pwd\out\loopswap`"" 
+          $app | Wait-Process -Timeout 60 -ErrorAction SilentlyContinue; $app | Stop-Process -Force -ErrorAction SilentlyContinue
+          Stop-Process $np -Force
+          $new = @(@(Get-Content $log -Encoding UTF8 -ErrorAction SilentlyContinue) | Select-Object -Skip $before)
+          $new | ForEach-Object { Write-Host $_ }
+          $sw = @($new | Where-Object { $_.Contains('换循环样式 →') }).Count
+          $fade = @($new | Where-Object { $_.Contains('新循环样式动起来了') }).Count
+          if ($sw -ne 2) { throw "expected 2 loop switches, got $sw" }
+          if ($fade -ne 2) { throw "expected 2 crossfades, got $fade" }
+          if ($new | Where-Object { $_.Contains('自动恢复') }) { throw "loop switch triggered a recovery" }
+      - name: 开屏还没放完就换循环样式（开屏塔罗，6 秒时循环换成拔剑，接上的必须是拔剑循环）
+        run: |
+          $log = "$env:LOCALAPPDATA\GPTBootAnimation\log.txt"
+          $before = @(Get-Content $log -Encoding UTF8 -ErrorAction SilentlyContinue).Count
+          $np = Start-Process notepad -WindowStyle Maximized -PassThru
+          Start-Sleep 3
+          $app = Start-Process build\GPTBootAnimation.exe -PassThru -ArgumentList "--target-title Notepad --play intro --switch-loop-at 6 --exit-after 22 --shot-at 5,14,20 --shot-dir `"$pwd\out\introswap`"" 
+          $app | Wait-Process -Timeout 60 -ErrorAction SilentlyContinue; $app | Stop-Process -Force -ErrorAction SilentlyContinue
+          Stop-Process $np -Force
+          $new = @(@(Get-Content $log -Encoding UTF8 -ErrorAction SilentlyContinue) | Select-Object -Skip $before)
+          $new | ForEach-Object { Write-Host $_ }
+          if (-not ($new | Where-Object { $_.Contains('循环样式直接换成 loop_sword') -or $_.Contains('循环样式换成 loop_sword') })) { throw "loop style not switched during intro" }
+          if (-not ($new | Where-Object { $_.Contains('接循环段') })) { throw "intro never handed off to loop" }
+          if ($new | Where-Object { $_.Contains('自动恢复') }) { throw "switch during intro triggered a recovery" }
       - name: 跳过开屏
         run: |
           $np = Start-Process notepad -WindowStyle Maximized -PassThru
