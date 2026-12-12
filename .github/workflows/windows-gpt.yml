@@ -128,7 +128,7 @@ jobs:
           $before = @(Get-Content $log -Encoding UTF8 -ErrorAction SilentlyContinue).Count
           $np = Start-Process notepad -WindowStyle Maximized -PassThru
           Start-Sleep 3
-          $app = Start-Process build\GPTBootAnimation.exe -PassThru -ArgumentList "--target-title Notepad --play intro --switch-loop-at 6 --exit-after 22 --shot-at 5,14,20 --shot-dir `"$pwd\out\introswap`"" 
+          $app = Start-Process build\GPTBootAnimation.exe -PassThru -ArgumentList "--target-title Notepad --play intro --switch-loop-at 6 --exit-after 30 --shot-at 5,14,27 --shot-dir `"$pwd\out\introswap`"" 
           $app | Wait-Process -Timeout 60 -ErrorAction SilentlyContinue; $app | Stop-Process -Force -ErrorAction SilentlyContinue
           Stop-Process $np -Force
           $new = @(@(Get-Content $log -Encoding UTF8 -ErrorAction SilentlyContinue) | Select-Object -Skip $before)
