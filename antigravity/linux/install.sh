@@ -254,7 +254,7 @@ print("@as []" if not items else "[" + ", ".join(repr(x) for x in items) + "]")
 
 GNOME_NEEDS_RELOGIN=0
 DE_LOWER=$(printf '%s' "${XDG_CURRENT_DESKTOP:-${DESKTOP_SESSION:-}}" | tr '[:upper:]' '[:lower:]')
-if [[ "$DE_LOWER" == *gnome* || "$DE_LOWER" == *ubuntu* ]] && [ -n "${WAYLAND_DISPLAY:-}" ]; then
+if [[ "$DE_LOWER" == *gnome* || "$DE_LOWER" == *ubuntu* ]] && [ -n "${WAYLAND_DISPLAY:-${DISPLAY:-}}" ]; then
     EXT_UUID="antigravity-boot-animation@wynneceles.github.io"
     EXT_DEST="$XDG_DATA_HOME/gnome-shell/extensions/$EXT_UUID"
     STATE_DIR="$XDG_STATE_HOME/antigravity-boot-animation"
@@ -349,7 +349,6 @@ echo "   托盘会出现蓝紫色四芒星图标，也弹出了设置窗口。"
 echo "   下次打开 Antigravity 就会播放开机动画；想马上看效果，点托盘图标 →「播放一次开屏动画」。"
 if [ "$GNOME_NEEDS_RELOGIN" -eq 1 ]; then
     echo ""
-    echo "⚠️  重要提示：检测到你正在使用 GNOME Wayland，已安装并启用配套窗口跟随扩展；"
-    echo "   由于 GNOME Wayland 仅在会话登录时加载新安装的扩展，**仅重启 Antigravity 不会生效**，"
-    echo "   请**注销并重新登录一次系统桌面**，重登后即可自动覆盖默认启动画面并固定贴合在 Antigravity 窗口上。"
+    echo "⚠️  GNOME 窗口跟随扩展已安装，当前桌面尚未连接到扩展。"
+    echo "   请在方便时注销并重新登录系统桌面，仅重启 Antigravity 无法加载新扩展。"
 fi
