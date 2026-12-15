@@ -119,13 +119,19 @@ def _make_audio_sink() -> Gst.Element:
 
 
 def _has_hardware_decoder(caps) -> bool:
-    kind = (
-        Gst.ELEMENT_FACTORY_TYPE_DECODER
-        | Gst.ELEMENT_FACTORY_TYPE_MEDIA_VIDEO
-        | Gst.ELEMENT_FACTORY_TYPE_HARDWARE
-    )
+    # Element type flags are ORed by GStreamer: DECODER | HARDWARE would also match
+    # software decoders, so list video decoders first and test HARDWARE separately.
+    kind = Gst.ELEMENT_FACTORY_TYPE_DECODER | Gst.ELEMENT_FACTORY_TYPE_MEDIA_VIDEO
     factories = Gst.ElementFactory.list_get_elements(kind, Gst.Rank.MARGINAL)
-    return bool(Gst.ElementFactory.list_filter(factories, caps, Gst.PadDirection.SINK, False))
+    usable = Gst.ElementFactory.list_filter(factories, caps, Gst.PadDirection.SINK, False)
+    return any(f.list_is_type(Gst.ELEMENT_FACTORY_TYPE_HARDWARE) for f in usable)
+
+
+def _is_missing_video_decoder(msg: Gst.Message) -> bool:
+    # With a playable audio track playbin only reports the missing video decoder and
+    # keeps going, which would leave sound over a black overlay.
+    info = msg.get_structure() if msg.type == Gst.MessageType.ELEMENT else None
+    return info is not None and info.get_name() == "missing-plugin" and "video/" in info.to_string()
 
 
 def _select_decoder(_bin, _pad, caps, factory, software_only: bool = False):
@@ -317,6 +323,7 @@ class Show:
         # Each pipeline may be rebuilt once with software decoding after an error.
         self._intro_software = False
         self._loop_software = False
+        self._intro_pos_ns = 0
 
         # Build GTK4 transparent overlay window
         self.window = Gtk.Window(application=app)
@@ -427,9 +434,9 @@ class Show:
         self._apply_target_rect(target)
 
         if with_intro:
-            self.loop_bin.set_state(Gst.State.PAUSED)
+            self._set_bin_state(self.loop_bin, Gst.State.PAUSED, self._recover_loop)
             self._loop_is_playing = False
-            self.intro_bin.set_state(Gst.State.PLAYING)
+            self._set_bin_state(self.intro_bin, Gst.State.PLAYING, self._recover_intro)
             log(f"开始播放开屏动画，Antigravity 窗口 {target.window_id} ({target.width}x{target.height})")
         else:
             self._sync_loop_playback_state()
@@ -650,7 +657,8 @@ class Show:
             want_play = False
         if want_play != self._loop_is_playing:
             self._loop_is_playing = want_play
-            self.loop_bin.set_state(Gst.State.PLAYING if want_play else Gst.State.PAUSED)
+            state = Gst.State.PLAYING if want_play else Gst.State.PAUSED
+            self._set_bin_state(self.loop_bin, state, self._recover_loop)
 
     def _desired_follow_interval_ms(self) -> int:
         if self._sleeping or not self._last_visible or self._fully_covered:
@@ -737,17 +745,30 @@ class Show:
     def _on_intro_bus_message(self, _bus: Gst.Bus, msg: Gst.Message) -> None:
         mtype = msg.type
         if mtype == Gst.MessageType.EOS:
-            GLib.idle_add(self._finish_intro_into_loop)
+            GLib.idle_add(self._on_intro_eos, self.intro_bin)
         elif mtype == Gst.MessageType.ERROR:
             err, dbg = msg.parse_error()
             log(f"开屏播放出错：{err} ({dbg})")
             GLib.idle_add(self._recover_intro, self.intro_bin)
+        elif _is_missing_video_decoder(msg):
+            log("开屏没有可用的视频解码器")
+            GLib.idle_add(self._recover_intro, self.intro_bin)
+
+    @staticmethod
+    def _set_bin_state(pipeline: Gst.Element, state: Gst.State, recover: Callable[[Gst.Element], bool]) -> None:
+        if pipeline.set_state(state) == Gst.StateChangeReturn.FAILURE:
+            GLib.idle_add(recover, pipeline)
+
+    def _on_intro_eos(self, ended: Gst.Element) -> bool:
+        if ended is not None and ended is self.intro_bin:
+            self._finish_intro_into_loop()
+        return GLib.SOURCE_REMOVE
 
     def _recover_intro(self, failed: Gst.Element) -> bool:
-        if failed is None or failed is not self.intro_bin or self.phase == Phase.DONE:
-            return GLib.SOURCE_REMOVE  # A queued error from a pipeline already replaced.
+        if failed is None or failed is not self.intro_bin or self.phase in (Phase.ENDING, Phase.DONE):
+            return GLib.SOURCE_REMOVE  # Already replaced, or closing anyway.
         ok, pos_ns = failed.query_position(Gst.Format.TIME)
-        at_start = not ok or pos_ns < Gst.SECOND
+        at_start = (pos_ns if ok and pos_ns >= 0 else self._intro_pos_ns) < Gst.SECOND
         if self.phase != Phase.INTRO or self._intro_software or not at_start:
             return self._finish_intro_into_loop()
         log("开屏改用软件解码重试")
@@ -765,11 +786,11 @@ class Show:
         self._first_frame_handler = self.intro_paintable.connect("invalidate-contents", self._on_first_frame)
         self.intro_picture.set_paintable(self.intro_paintable)
         self.intro_bin = self._build_intro_bin()
-        self.intro_bin.set_state(Gst.State.PLAYING)
+        self._set_bin_state(self.intro_bin, Gst.State.PLAYING, self._recover_intro)
         return GLib.SOURCE_REMOVE
 
     def _recover_loop(self, failed: Gst.Element) -> bool:
-        if failed is None or failed is not self.loop_bin or self.phase == Phase.DONE:
+        if failed is None or failed is not self.loop_bin or self.phase in (Phase.ENDING, Phase.DONE):
             return GLib.SOURCE_REMOVE
         bus = failed.get_bus()
         if self._loop_bus_watch_id:
@@ -794,7 +815,7 @@ class Show:
         self.loop_paintable = self.loop_sink.get_property("paintable")
         self.loop_picture.set_paintable(self.loop_paintable)
         self.loop_bin = self._build_loop_bin()
-        self.loop_bin.set_state(Gst.State.PAUSED)
+        self._set_bin_state(self.loop_bin, Gst.State.PAUSED, self._recover_loop)
         self._sync_loop_playback_state()
         return GLib.SOURCE_REMOVE
 
@@ -835,6 +856,9 @@ class Show:
             err, dbg = msg.parse_error()
             log(f"循环背景播放出错：{err} ({dbg})")
             GLib.idle_add(self._recover_loop, self.loop_bin)
+        elif _is_missing_video_decoder(msg):
+            log("循环背景没有可用的视频解码器")
+            GLib.idle_add(self._recover_loop, self.loop_bin)
 
     def _poll_playback(self) -> bool:
         if self.phase == Phase.DONE:
@@ -846,6 +870,7 @@ class Show:
         ok, pos_ns = self.intro_bin.query_position(Gst.Format.TIME)
         if not ok or pos_ns < 0:
             return GLib.SOURCE_CONTINUE
+        self._intro_pos_ns = pos_ns
         t = pos_ns / float(Gst.SECOND)
 
         if self.phase == Phase.INTRO and t >= self.config.fade_start_seconds:

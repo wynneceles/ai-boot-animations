@@ -1599,11 +1599,17 @@ class TrackerAndPowerTests(unittest.TestCase):
         Gst = player.Gst
 
         def factory(*kinds):
-            # list_is_type() requires every requested media/type flag.
-            flags = 0
-            for kind in kinds:
-                flags |= int(kind)
-            return mock.Mock(list_is_type=lambda wanted: int(wanted) & flags == int(wanted))
+            # Same rule as GStreamer: element types are ORed, then the media type filters.
+            media = int(Gst.ELEMENT_FACTORY_TYPE_MEDIA_VIDEO)
+            have = {int(k) for k in kinds}
+
+            def is_type(wanted):
+                wanted = int(wanted)
+                types = [k for k in have if k != media and k & wanted]
+                wants_type = bool(wanted & ~media)
+                return (bool(types) or not wants_type) and (not wanted & media or media in have)
+
+            return mock.Mock(list_is_type=is_type)
 
         video = (Gst.ELEMENT_FACTORY_TYPE_DECODER, Gst.ELEMENT_FACTORY_TYPE_MEDIA_VIDEO)
         soft = factory(*video)
@@ -1617,6 +1623,67 @@ class TrackerAndPowerTests(unittest.TestCase):
             with mock.patch.object(player, "_has_hardware_decoder", return_value=has_hw):
                 got = tuple(player._select_decoder(None, None, None, f, software_only) for f in (soft, hard, audio))
             self.assertEqual(got, expected, (has_hw, software_only))
+        # Detection itself: a software decoder alone must not count as hardware.
+        for found, expected in (([soft], False), ([], False), ([soft, hard], True)):
+            with mock.patch.object(Gst.ElementFactory, "list_get_elements", return_value=found), \
+                    mock.patch.object(Gst.ElementFactory, "list_filter", side_effect=lambda f, *_: f):
+                self.assertIs(player._has_hardware_decoder(None), expected)
+
+    def test_real_registry_software_only_is_not_hardware(self):
+        from player import Gst, _has_hardware_decoder
+        Gst.init(None)
+        kind = Gst.ELEMENT_FACTORY_TYPE_DECODER | Gst.ELEMENT_FACTORY_TYPE_MEDIA_VIDEO
+        every = Gst.ElementFactory.list_get_elements(kind, Gst.Rank.MARGINAL)
+        software = [f for f in every if "Hardware" not in (f.get_metadata("klass") or "")]
+        caps = Gst.Caps.from_string("video/x-vp9")
+        if not Gst.ElementFactory.list_filter(software, caps, Gst.PadDirection.SINK, False):
+            self.skipTest("no software VP9 decoder")
+        with mock.patch.object(Gst.ElementFactory, "list_get_elements", return_value=software):
+            self.assertFalse(_has_hardware_decoder(caps))
+
+    def test_missing_video_decoder_message(self):
+        import player
+        Gst = player.Gst
+        for name, detail, expected in (
+            ("missing-plugin", "type=decoder, detail=video/x-h265", True),
+            ("missing-plugin", "type=decoder, detail=audio/mpeg", False),
+            ("progress", "video/x-h265", False),
+        ):
+            msg = mock.Mock(type=Gst.MessageType.ELEMENT)
+            msg.get_structure.return_value.get_name.return_value = name
+            msg.get_structure.return_value.to_string.return_value = detail
+            self.assertIs(player._is_missing_video_decoder(msg), expected)
+        self.assertFalse(player._is_missing_video_decoder(mock.Mock(type=Gst.MessageType.EOS)))
+
+    @mock.patch("player.log")
+    def test_intro_error_retries_at_start_and_ignores_stale_events(self, _log):
+        import player
+        show = Show.__new__(Show)
+        show.phase = Phase.INTRO
+        show._intro_software = False
+        show._intro_bus_watch_id = show._first_frame_handler = show._intro_pos_ns = 0
+        show.intro_picture = mock.Mock()
+        show.intro_bin = first = mock.Mock()
+        first.query_position.return_value = (False, 0)
+        show._build_intro_bin = mock.Mock(side_effect=lambda: mock.Mock())
+        show._finish_intro_into_loop = finish = mock.Mock(return_value=False)
+        with mock.patch.object(player.Gst.ElementFactory, "make"):
+            show._recover_intro(first)
+            second = show.intro_bin
+            self.assertIsNot(second, first)
+            show._on_intro_eos(first)  # EOS of the replaced pipeline
+            finish.assert_not_called()
+            second.query_position.return_value = (False, 0)
+            show._recover_intro(second)  # software failed as well
+            finish.assert_called_once_with()
+            # Halfway through, do not start over even if the position query fails.
+            show._intro_software, show._intro_pos_ns = False, 5 * player.Gst.SECOND
+            show._recover_intro(second)
+            self.assertIs(show.intro_bin, second)
+            self.assertEqual(finish.call_count, 2)
+            show.phase = Phase.ENDING
+            show._recover_intro(second)
+            self.assertEqual(finish.call_count, 2)
 
     def _failing_show(self):
         show = Show.__new__(Show)
@@ -1658,6 +1725,33 @@ class TrackerAndPowerTests(unittest.TestCase):
         show._recover_loop(show.loop_bin)
         show.finish.assert_not_called()
         self.assertFalse(show._supports_loop_background)
+
+    def test_failed_state_change_schedules_recovery(self):
+        import player
+        pipeline, recover = mock.Mock(), mock.Mock()
+        pipeline.set_state.return_value = player.Gst.StateChangeReturn.FAILURE
+        with mock.patch("player.GLib.idle_add") as idle:
+            Show._set_bin_state(pipeline, player.Gst.State.PLAYING, recover)
+            idle.assert_called_once_with(recover, pipeline)
+
+    def test_without_xshape_overlay_yields_to_covering_window(self):
+        tracker = X11Tracker.__new__(X11Tracker)
+        tracker.x11, tracker.xext, tracker.dpy, tracker.root = mock.MagicMock(), None, 1, 10
+        tracker._atoms, tracker._above_state, tracker._restack_state = {}, {}, {}
+        tracker._last_geom, tracker._last_shape, tracker._direct_xid = {}, {}, None
+        tracker._overlay_xid = lambda _w: 100
+        tracker._watch_target = mock.Mock()
+        tracker._window_rect = mock.Mock(return_value=(0, 0, 800, 600, True))
+        tracker._window_states = mock.Mock(return_value=set())
+        tracker._get_prop_ulongs = mock.Mock(return_value=[200, 100, 300])
+        tracker._send_wm_state, tracker._send_restack_window = mock.Mock(), mock.Mock()
+        tw = TargetWindow("200", 123, 0, 0, 800, 600)
+        tracker.sync_overlay(None, tw, True)
+        tracker._send_wm_state.assert_called_with(100, tracker._NET_WM_STATE_ADD, "_NET_WM_STATE_ABOVE")
+        tw.covered_by_other = True
+        tracker.sync_overlay(None, tw, True)
+        tracker._send_wm_state.assert_called_with(100, tracker._NET_WM_STATE_REMOVE, "_NET_WM_STATE_ABOVE")
+        tracker._send_restack_window.assert_called_once_with(100, 200, tracker._STACK_ABOVE)
 
     def test_content_inset_cache_is_dropped_after_resize(self):
         tracker = X11Tracker.__new__(X11Tracker)

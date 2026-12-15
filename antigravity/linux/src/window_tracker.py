@@ -966,12 +966,31 @@ class X11Tracker(BaseTracker):
         if bad_states:
             self._send_wm_state(xid, self._NET_WM_STATE_REMOVE, *bad_states[:2])
             sent = True
-        if not self._above_state.get(xid):
-            self._send_wm_state(xid, self._NET_WM_STATE_ADD, "_NET_WM_STATE_ABOVE")
-            self._above_state[xid] = True
+        # Without XShape covered areas cannot be cut out, so give up ABOVE and restack
+        # just over the target instead of covering the windows in front of it.
+        want_above = bool(self.xext) or not target.covered_by_other
+        if self._above_state.get(xid) != want_above:
+            self._send_wm_state(
+                xid,
+                self._NET_WM_STATE_ADD if want_above else self._NET_WM_STATE_REMOVE,
+                "_NET_WM_STATE_ABOVE",
+            )
+            self._above_state[xid] = want_above
             sent = True
+        if not want_above and not target.fully_covered:
+            target_xid = int(target.window_id)
+            now = time.monotonic()
+            prev = self._restack_state.get(xid)
+            if prev is None or prev[0] != target_xid or now - prev[1] >= 0.5:
+                stack = self._get_prop_ulongs(self.root, "_NET_CLIENT_LIST_STACKING")
+                below = xid in stack and target_xid in stack and stack.index(xid) < stack.index(target_xid)
+                if prev is None or prev[0] != target_xid or below:
+                    self._send_restack_window(xid, target_xid, self._STACK_ABOVE)
+                    sent = True
+                self._restack_state[xid] = (target_xid, now)
+        else:
+            self._restack_state.pop(xid, None)
         self._apply_overlay_shape(xid, geom, target.occluders)
-        self._restack_state.pop(xid, None)
         if sent:
             self.x11.XFlush(self.dpy)
 
