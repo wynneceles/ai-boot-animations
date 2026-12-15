@@ -1361,6 +1361,7 @@ class TrackerAndPowerTests(unittest.TestCase):
 
         tracker._last_shape = {}
         tracker._direct_xid = None
+        tracker._watch_target = mock.Mock()
         tracker.xext = mock.Mock()
         with mock.patch.object(tracker, "_get_prop_ulongs", return_value=[]) as get_prop:
             tracker.sync_overlay(None, tw, True)
@@ -1368,6 +1369,7 @@ class TrackerAndPowerTests(unittest.TestCase):
             for call in get_prop.call_args_list:
                 self.assertNotIn(call.args[1], ("_NET_CLIENT_LIST_STACKING", "_NET_CLIENT_LIST"))
             tracker.xext.XShapeCombineRectangles.assert_called_once()
+        tracker._watch_target.assert_called_with(200)  # follows a replaced main window
 
     def test_gnome_tracker_reattaches_on_name_owner_changed(self) -> None:
         import gi
@@ -1553,7 +1555,8 @@ class TrackerAndPowerTests(unittest.TestCase):
 
     @mock.patch("player.log")
     @mock.patch("player.GLib.timeout_add")
-    def test_skip_releases_intro_before_loop_and_immediate_drag(self, timer, _log):
+    def test_skip_crossfades_and_drag_hides_fading_intro(self, timer, _log):
+        timer.side_effect = range(101, 120)
         show = Show.__new__(Show)
         show.config = Config()
         show.phase = Phase.INTRO
@@ -1562,39 +1565,119 @@ class TrackerAndPowerTests(unittest.TestCase):
         show._drag_quiet = show._loop_is_playing = False
         show._pos_timer_id = show._intro_bus_watch_id = show._drag_quiet_timer_id = 0
         show._alpha_timer_id = show._intro_fade_timer_id = show._vol_timer_id = 0
-        show._current_alpha = 1.0
+        show._current_alpha = show._current_volume = 1.0
         show._set_click_through = mock.Mock()
         show.sub_view = mock.Mock(alpha=0.5)
         show.video_frame = mock.Mock()
         show.skip_button = mock.Mock()
-        show.intro_picture = mock.Mock()
+        show.intro_picture = picture = mock.Mock()
+        picture.get_opacity.return_value = 1.0
         show.intro_sink = mock.Mock()
-        show.intro_paintable = paintable = mock.Mock()
+        show.intro_paintable = mock.Mock()
         show._first_frame_handler = 24
-        show.intro_bin = mock.Mock()
-        show.intro_bin.get_property.return_value = 1.0
+        show.intro_bin = intro = mock.Mock()
+        intro.get_property.return_value = 1.0
         show.loop_bin = mock.Mock()
-        show.loop_bin.set_state.side_effect = lambda _: self.assertIsNone(show.intro_bin)
         show.skip_intro()
         show.skip_intro()
-        timer.assert_not_called()
-        self.assertIsNone(show.intro_picture)
-        self.assertIsNone(show.intro_sink)
-        self.assertIsNone(show.intro_paintable)
-        paintable.disconnect.assert_called_once_with(24)
-        self.assertEqual(show._current_alpha, show.config.residual_alpha)
+        # Picture and sound fade instead of being cut; the loop already runs below.
+        self.assertIs(show.intro_bin, intro)
+        intro.set_state.assert_not_called()
+        self.assertEqual(show._current_alpha, 1.0)
+        self.assertTrue(show._intro_fade_timer_id and show._vol_timer_id and show._alpha_timer_id)
         self.assertTrue(show._loop_is_playing)
-        show._begin_drag_quiet()
+        volume_timer = show._vol_timer_id
+        with mock.patch("player.GLib.source_remove"):
+            show._begin_drag_quiet()
+        picture.set_visible.assert_called_once_with(False)
+        self.assertEqual(show._vol_timer_id, volume_timer)  # sound keeps fading
         self.assertFalse(show._loop_is_playing)
         show.video_frame.set_opacity.assert_called_once_with(show.config.residual_alpha)
 
-    def test_hardware_video_only_keeps_audio_and_parsers(self):
-        from player import Gst, _select_decoder
-        Gst.init(None)
-        for name, result in (("avdec_h265", 2), ("vah265dec", 0), ("avdec_aac", 0), ("h265parse", 0)):
-            factory = Gst.ElementFactory.find(name)
-            if factory:
-                self.assertEqual(_select_decoder(None, None, None, factory), result, name)
+    def test_decoder_prefers_hardware_and_falls_back_to_software(self):
+        import player
+        Gst = player.Gst
+
+        def factory(*kinds):
+            # list_is_type() requires every requested media/type flag.
+            flags = 0
+            for kind in kinds:
+                flags |= int(kind)
+            return mock.Mock(list_is_type=lambda wanted: int(wanted) & flags == int(wanted))
+
+        video = (Gst.ELEMENT_FACTORY_TYPE_DECODER, Gst.ELEMENT_FACTORY_TYPE_MEDIA_VIDEO)
+        soft = factory(*video)
+        hard = factory(*video, Gst.ELEMENT_FACTORY_TYPE_HARDWARE)
+        audio = factory(Gst.ELEMENT_FACTORY_TYPE_DECODER)
+        for has_hw, software_only, expected in (
+            (True, False, (2, 0, 0)),   # hardware available: skip software
+            (False, False, (0, 0, 0)),  # none available: software must stay usable
+            (True, True, (0, 2, 0)),    # retry after a hardware error
+        ):
+            with mock.patch.object(player, "_has_hardware_decoder", return_value=has_hw):
+                got = tuple(player._select_decoder(None, None, None, f, software_only) for f in (soft, hard, audio))
+            self.assertEqual(got, expected, (has_hw, software_only))
+
+    def _failing_show(self):
+        show = Show.__new__(Show)
+        show.phase = Phase.REVEALED
+        show.intro_gone = show._supports_loop_background = True
+        show._loop_software = False
+        show._loop_bus_watch_id = 7
+        show._loop_is_playing = True
+        show.loop_bin = mock.Mock()
+        show.loop_picture = mock.Mock()
+        show._build_loop_bin = mock.Mock(side_effect=lambda: mock.Mock())
+        show._sync_loop_playback_state = mock.Mock()
+        show.finish = mock.Mock()
+        return show
+
+    @mock.patch("player.log")
+    def test_loop_error_retries_software_once_then_closes(self, _log):
+        import player
+        show = self._failing_show()
+        first = show.loop_bin
+        with mock.patch.object(player.Gst.ElementFactory, "make"):
+            show._recover_loop(first)
+            second = show.loop_bin
+            self.assertIsNot(second, first)
+            self.assertTrue(show._loop_software)
+            show._recover_loop(first)  # late duplicate error from the old pipeline
+            self.assertIs(show.loop_bin, second)
+            show.finish.assert_not_called()
+            show._recover_loop(second)
+        self.assertIsNone(show.loop_bin)
+        self.assertFalse(show._supports_loop_background)
+        show._build_loop_bin.assert_called_once()
+        show.finish.assert_called_once_with(fast=False)
+
+    @mock.patch("player.log")
+    def test_loop_failure_during_intro_waits_for_intro_end(self, _log):
+        show = self._failing_show()
+        show.phase, show.intro_gone, show._loop_software = Phase.INTRO, False, True
+        show._recover_loop(show.loop_bin)
+        show.finish.assert_not_called()
+        self.assertFalse(show._supports_loop_background)
+
+    def test_content_inset_cache_is_dropped_after_resize(self):
+        tracker = X11Tracker.__new__(X11Tracker)
+        tracker._content_insets, tracker._content_sizes = {}, {}
+        tracker._watched_window = 0
+        tracker.dpy = tracker.root = 1
+        tracker.x11 = mock.Mock()
+        size = [816, 620]
+
+        def attributes(_dpy, _win, ref):
+            ref._obj.width, ref._obj.height, ref._obj.map_state = size[0], size[1], 2
+            return 1
+
+        tracker.x11.XGetWindowAttributes.side_effect = attributes
+        with mock.patch.object(tracker, "_opaque_content_rect", side_effect=[(8, 10, 800, 600), None, None]):
+            self.assertEqual(tracker._window_rect(42)[:4], (8, 10, 800, 600))
+            self.assertEqual(tracker._window_rect(42)[:4], (8, 10, 800, 600))
+            size[:] = [500, 400]
+            self.assertEqual(tracker._window_rect(42)[:4], (0, 0, 500, 400))
+        self.assertEqual(tracker._content_insets, {})
 
     def test_drag_does_not_relayout_unchanged_video(self):
         show = Show.__new__(Show)
@@ -1656,6 +1739,7 @@ class TrackerAndPowerTests(unittest.TestCase):
         tracker._shell = mock.Mock()
         tracker._shell_changed()
         tracker._content_insets = {100: (8, 10, 800, 600)}
+        tracker._watched_window = 100
         tracker._last_geom = {}
         tracker._apply_overlay_shape = mock.Mock()
         target = TargetWindow("100", 123, 10, 20, 800, 600)
@@ -1741,6 +1825,7 @@ class TrackerAndPowerTests(unittest.TestCase):
         show._attached = show._last_visible = show.intro_gone = True
         show._sleeping = show._fully_covered = show._drag_quiet = show.paused = False
         show._drag_quiet_timer_id = show._alpha_timer_id = 0
+        show.intro_picture = None
         show._loop_is_playing = True
         show.loop_bin = mock.Mock()
         show._apply_target_rect = mock.Mock()

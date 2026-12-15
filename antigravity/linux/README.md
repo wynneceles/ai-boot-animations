@@ -10,7 +10,7 @@
 
 - 🎬 **开屏动画**：在 Antigravity 主窗口上播放双剑少女开屏（含音效与语音）
 - 🔁 **无缝循环背景**：到 `fadeStartSeconds`（默认 `12.93s`）自动淡出透出界面并开启**点击穿透**，随后无缝切入半透明动态循环背景
-- ⏭ **右上角「跳过 ›」**：开启循环背景时，点击后立即停止开屏视频和音效，切入可点击穿透的循环背景；关闭循环背景时，点击后快速淡出
+- ⏭ **右上角「跳过 ›」**：开启循环背景时，点击后画面和音效柔和淡出到可点击穿透的循环背景；关闭循环背景时，点击后快速淡出
 - ✦ **系统托盘与设置窗口**：蓝紫色四芒星托盘图标（StatusNotifierItem + DBusMenu）与原生 GTK4 设置窗口，支持：
   - 开屏动画开关、循环背景开关
   - 背景不透明度（0–80%）与开屏音量（0–100%）实时滑块调节
@@ -40,9 +40,9 @@
   sudo pacman -S python-gobject python-cairo gtk4 gst-plugins-base gst-plugins-good gst-plugin-gtk4
   ```
 
-> **硬件解码要求**：开屏和循环视频只使用 GStreamer 硬件视频解码器。原始素材为 HEVC + AAC，需要显卡驱动和相应的 GStreamer 硬件解码插件。仅安装软件视频解码器无法满足播放要求。音频解码不受此限制。
+> **编解码说明**：原始素材为 HEVC + AAC。有可用的 GStreamer 硬件视频解码器时优先使用；没有或硬件解码出错时，自动改用软件解码（CPU 占用会高一些）。
 >
-> 如果安装时没有检测到原始素材所需的解码插件，可用本机 `ffmpeg` 将素材转为 VP9 + Opus（`.webm`）。转码后的文件仍需 VP9 硬件解码支持。
+> 如果安装时没有检测到原始素材所需的解码插件，安装脚本会用本机 `ffmpeg` 在本地安装目录把素材转为 VP9 + Opus（`.webm`）用于播放，不改动仓库素材。
 
 ## 安装
 
@@ -97,4 +97,4 @@ antigravity-boot-animation --render-subtitle bg.png out.png 1
 
 ---
 
-**English (short):** Native Linux port (GTK 4 + GStreamer + StatusNotifierItem tray) for Antigravity IDE on X11, GNOME Wayland (45–50 via companion extension), KDE Plasma Wayland (KWin script), and Hyprland. On GNOME X11, the companion extension attaches the loop to the target window. Playback requires hardware video decoding. Never modifies Antigravity itself. Install with `./install.sh` (or the one-liner above); uninstall anytime with `./uninstall.sh` or from the tray/settings window. Code is GPL-3.0; assets remain CC BY-NC-ND 4.0.
+**English (short):** Native Linux port (GTK 4 + GStreamer + StatusNotifierItem tray) for Antigravity IDE on X11, GNOME Wayland (45–50 via companion extension), KDE Plasma Wayland (KWin script), and Hyprland. On GNOME X11, the companion extension attaches the loop to the target window. Hardware video decoding is preferred, with software decoding as a fallback. Never modifies Antigravity itself. Install with `./install.sh` (or the one-liner above); uninstall anytime with `./uninstall.sh` or from the tray/settings window. Code is GPL-3.0; assets remain CC BY-NC-ND 4.0.

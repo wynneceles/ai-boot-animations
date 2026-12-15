@@ -802,8 +802,9 @@ def parse_args(argv: list[str]) -> argparse.Namespace:
 
 
 def main(argv: list[str] | None = None) -> int:
-    # Avoid GTK 4.14 NGL stalls on video overlays while respecting explicit overrides.
-    os.environ.setdefault("GSK_RENDERER", "gl")
+    # Avoid GTK 4.14 NGL stalls on X11 video overlays while respecting explicit overrides.
+    if not is_wayland_session():
+        os.environ.setdefault("GSK_RENDERER", "gl")
     args = parse_args(sys.argv[1:] if argv is None else argv)
 
     if args.render_subtitle:

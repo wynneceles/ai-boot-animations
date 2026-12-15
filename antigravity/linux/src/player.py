@@ -118,18 +118,32 @@ def _make_audio_sink() -> Gst.Element:
     return Gst.ElementFactory.make("fakesink", None)
 
 
-def _select_decoder(_bin, _pad, _caps, factory):
+def _has_hardware_decoder(caps) -> bool:
+    kind = (
+        Gst.ELEMENT_FACTORY_TYPE_DECODER
+        | Gst.ELEMENT_FACTORY_TYPE_MEDIA_VIDEO
+        | Gst.ELEMENT_FACTORY_TYPE_HARDWARE
+    )
+    factories = Gst.ElementFactory.list_get_elements(kind, Gst.Rank.MARGINAL)
+    return bool(Gst.ElementFactory.list_filter(factories, caps, Gst.PadDirection.SINK, False))
+
+
+def _select_decoder(_bin, _pad, caps, factory, software_only: bool = False):
+    """Prefer hardware video decoders; machines without one keep software decoding."""
     video_decoder = Gst.ELEMENT_FACTORY_TYPE_DECODER | Gst.ELEMENT_FACTORY_TYPE_MEDIA_VIDEO
-    if factory.list_is_type(video_decoder) and not factory.list_is_type(Gst.ELEMENT_FACTORY_TYPE_HARDWARE):
-        return 2  # GST_AUTOPLUG_SELECT_SKIP; leave audio and parsers alone.
-    return 0  # GST_AUTOPLUG_SELECT_TRY
+    if not factory.list_is_type(video_decoder):
+        return 0  # GST_AUTOPLUG_SELECT_TRY; leave audio and parsers alone.
+    hardware = factory.list_is_type(Gst.ELEMENT_FACTORY_TYPE_HARDWARE)
+    if software_only:
+        return 2 if hardware else 0  # GST_AUTOPLUG_SELECT_SKIP
+    return 2 if not hardware and _has_hardware_decoder(caps) else 0
 
 
-def _make_playbin(name: str) -> Gst.Element:
+def _make_playbin(name: str, software_only: bool = False) -> Gst.Element:
     def setup(_playbin, element):
         factory = element.get_factory()
         if factory and factory.get_name() == "decodebin":
-            element.connect("autoplug-select", _select_decoder)
+            element.connect("autoplug-select", _select_decoder, software_only)
 
     pb = Gst.ElementFactory.make("playbin", name)
     if pb is None:
@@ -300,6 +314,9 @@ class Show:
         self._started_at = time.monotonic()
         self._first_frame_logged = False
         self._loop_seg_armed = False
+        # Each pipeline may be rebuilt once with software decoding after an error.
+        self._intro_software = False
+        self._loop_software = False
 
         # Build GTK4 transparent overlay window
         self.window = Gtk.Window(application=app)
@@ -462,6 +479,10 @@ class Show:
     def _begin_drag_quiet(self) -> None:
         if not self._drag_quiet:
             self._drag_quiet = True
+            # After skip, stop compositing the fading intro on top of the loop; the
+            # running fade still releases it once the volume ramp has finished.
+            if self.intro_gone and self.intro_picture is not None:
+                self.intro_picture.set_visible(False)
             # A loop-only launch can still be fading in. Finish that ramp once
             # instead of invalidating the full overlay on every drag frame.
             if self.phase == Phase.REVEALED and self.intro_gone and self._alpha_timer_id:
@@ -484,7 +505,7 @@ class Show:
         return GLib.SOURCE_REMOVE
 
     def _build_intro_bin(self) -> Gst.Element:
-        pb = _make_playbin("intro-playbin")
+        pb = _make_playbin("intro-playbin", self._intro_software)
         pb.set_property("uri", self._intro_uri)
         pb.set_property("video-sink", self.intro_sink)
         pb.set_property("audio-sink", _make_audio_sink())
@@ -498,7 +519,7 @@ class Show:
         return pb
 
     def _build_loop_bin(self) -> Gst.Element:
-        pb = _make_playbin("loop-playbin")
+        pb = _make_playbin("loop-playbin", self._loop_software)
         pb.set_property("uri", self._loop_uri)
         pb.set_property("video-sink", self.loop_sink)
         fakesink = Gst.ElementFactory.make("fakesink", None)
@@ -537,6 +558,13 @@ class Show:
         if not self._attached:
             self._attached = True
             self.tracker.attach_overlay(self.window, self.target, title_hint=self.title_hint)
+            if (
+                not isinstance(self.tracker, X11Tracker)
+                and not getattr(self.tracker, "compositor_manages_geometry", False)
+                and self._can_track_windows
+                and self.target.maximized
+            ):
+                self.window.maximize()
         surface = self.window.get_surface()
         if surface is not None and surface is not self._connected_surface:
             self._connected_surface = surface
@@ -713,7 +741,62 @@ class Show:
         elif mtype == Gst.MessageType.ERROR:
             err, dbg = msg.parse_error()
             log(f"开屏播放出错：{err} ({dbg})")
-            GLib.idle_add(self._finish_intro_into_loop)
+            GLib.idle_add(self._recover_intro, self.intro_bin)
+
+    def _recover_intro(self, failed: Gst.Element) -> bool:
+        if failed is None or failed is not self.intro_bin or self.phase == Phase.DONE:
+            return GLib.SOURCE_REMOVE  # A queued error from a pipeline already replaced.
+        ok, pos_ns = failed.query_position(Gst.Format.TIME)
+        at_start = not ok or pos_ns < Gst.SECOND
+        if self.phase != Phase.INTRO or self._intro_software or not at_start:
+            return self._finish_intro_into_loop()
+        log("开屏改用软件解码重试")
+        self._intro_software = True
+        bus = failed.get_bus()
+        if self._intro_bus_watch_id:
+            bus.disconnect(self._intro_bus_watch_id)
+            self._intro_bus_watch_id = 0
+        bus.remove_signal_watch()
+        failed.set_state(Gst.State.NULL)
+        if self._first_frame_handler:
+            self.intro_paintable.disconnect(self._first_frame_handler)
+        self.intro_sink = Gst.ElementFactory.make("gtk4paintablesink", None)
+        self.intro_paintable = self.intro_sink.get_property("paintable")
+        self._first_frame_handler = self.intro_paintable.connect("invalidate-contents", self._on_first_frame)
+        self.intro_picture.set_paintable(self.intro_paintable)
+        self.intro_bin = self._build_intro_bin()
+        self.intro_bin.set_state(Gst.State.PLAYING)
+        return GLib.SOURCE_REMOVE
+
+    def _recover_loop(self, failed: Gst.Element) -> bool:
+        if failed is None or failed is not self.loop_bin or self.phase == Phase.DONE:
+            return GLib.SOURCE_REMOVE
+        bus = failed.get_bus()
+        if self._loop_bus_watch_id:
+            bus.disconnect(self._loop_bus_watch_id)
+            self._loop_bus_watch_id = 0
+        bus.remove_signal_watch()
+        failed.set_state(Gst.State.NULL)
+        self.loop_bin = None
+        self._loop_is_playing = False
+        self._loop_seg_armed = False
+        if self._loop_software:
+            # Never leave an empty or frozen overlay behind: the intro (if still
+            # running) ends with a fade-out, a revealed loop fades out now.
+            log("循环背景无法播放，本次不再显示")
+            self._supports_loop_background = False
+            if self.phase == Phase.REVEALED and self.intro_gone:
+                self.finish(fast=False)
+            return GLib.SOURCE_REMOVE
+        log("循环背景改用软件解码重试")
+        self._loop_software = True
+        self.loop_sink = Gst.ElementFactory.make("gtk4paintablesink", None)
+        self.loop_paintable = self.loop_sink.get_property("paintable")
+        self.loop_picture.set_paintable(self.loop_paintable)
+        self.loop_bin = self._build_loop_bin()
+        self.loop_bin.set_state(Gst.State.PAUSED)
+        self._sync_loop_playback_state()
+        return GLib.SOURCE_REMOVE
 
     def _on_loop_bus_message(self, _bus: Gst.Bus, msg: Gst.Message) -> None:
         mtype = msg.type
@@ -751,6 +834,7 @@ class Show:
         elif mtype == Gst.MessageType.ERROR:
             err, dbg = msg.parse_error()
             log(f"循环背景播放出错：{err} ({dbg})")
+            GLib.idle_add(self._recover_loop, self.loop_bin)
 
     def _poll_playback(self) -> bool:
         if self.phase == Phase.DONE:
@@ -816,6 +900,8 @@ class Show:
         self._hide_subtitles()
         if self.phase == Phase.INTRO:
             self.reveal(quick=False)
+        elif self.phase == Phase.REVEALED and not self._supports_loop_background:
+            self.finish(fast=False)  # The loop failed while the intro tail was showing.
 
         # Ensure loop playback is rolling underneath (when visible & uncovered) before crossfading intro out
         self._sync_loop_playback_state()
@@ -883,11 +969,8 @@ class Show:
             self.finish(fast=False)
             return
         log("进入循环帧，透出界面")
-        if quick:
-            self._current_alpha = self.config.residual_alpha
-            self.video_frame.set_opacity(self._current_alpha)
-        else:
-            self._ramp_video_alpha(self.config.residual_alpha, self.config.fade_duration_seconds)
+        dur = 0.9 if quick else self.config.fade_duration_seconds
+        self._ramp_video_alpha(self.config.residual_alpha, dur)
 
     def skip_intro(self) -> None:
         if self.phase != Phase.INTRO:
@@ -896,12 +979,13 @@ class Show:
         if not self._supports_loop_background or not self.config.loop_background:
             self.finish(fast=True)
             return
-        # The loop is already prerolled. Drop the intro before starting it so
-        # an immediate drag never has to composite two full-size video layers.
-        self.sub_view.set_alpha(0.0)
+        self._hide_subtitles()
         self.intro_gone = True
         self.in_loop_audio = True
-        self._dispose_intro_bin()
+        # Keep intro_bin playing during the 0.9s crossfade so picture and sound ramp
+        # down smoothly. An X11 drag ends the picture fade early (_begin_drag_quiet).
+        self._fade_out_intro_picture(0.9)
+        self._ramp_volume(0.0, 0.9)
         self.reveal(quick=True)
         self._sync_loop_playback_state()
         if self._pos_timer_id:

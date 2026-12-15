@@ -442,6 +442,7 @@ class X11Tracker(BaseTracker):
         self._watched_window: int = 0
         self._geom_watchers: list[Callable[[], None]] = []
         self._content_insets: dict[int, tuple[int, int, int, int]] = {}
+        self._content_sizes: dict[int, tuple[int, int]] = {}
         self._fast_target: TargetWindow | None = None
         self._pass_through = False
         self._shell_layer = self._shell_request = None
@@ -652,13 +653,16 @@ class X11Tracker(BaseTracker):
         if win == self._watched_window:
             self._watched_size = (w, h)
         content = self._opaque_content_rect(win, w, h)
-        if content is None and self._content_insets.get(win):
-            # _NET_WM_OPAQUE_REGION is conventionally absent on overrides and some
-            # toolkits; re-reading it on every call would cost a round trip. Electron
-            # windows keep it stable, so remember the last successful bbox.
-            content = self._content_insets[win]
-        elif content is not None:
+        if content is not None:
             self._content_insets[win] = content
+            self._content_sizes[win] = (w, h)
+        elif self._content_sizes.get(win) == (w, h):
+            # The property can be missing for a moment; the last bbox stays valid
+            # only while the window keeps its size.
+            content = self._content_insets.get(win)
+        else:
+            self._content_insets.pop(win, None)
+            self._content_sizes.pop(win, None)
         if content is not None:
             cx, cy, cw, ch = content
             return (x + cx, y + cy, cw, ch, True)
@@ -931,6 +935,10 @@ class X11Tracker(BaseTracker):
         sent = False
         geom = (target.x, target.y, max(1, target.width), max(1, target.height))
         self._fast_target = target
+        try:
+            self._watch_target(int(target.window_id))  # Same PID, new main window.
+        except (TypeError, ValueError):
+            pass
         if xid == self._direct_xid:
             state = self._shell_request or self._shell_layer
             if state and state[1] != int(target.window_id):
@@ -1006,6 +1014,7 @@ class X11Tracker(BaseTracker):
     def detach_overlay(self, gtk_window) -> None:
         xid = self._overlay_xid(gtk_window)
         self._release_layer()
+        self._watch_target(0)
         self._fast_target = None
         self._pass_through = False
         if xid:
