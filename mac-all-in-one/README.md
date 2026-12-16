@@ -50,4 +50,4 @@ cd ai-boot-animations/mac-all-in-one
 
 - 四合一的想法来自 Windows 合并版（PR #11，作者 q438241zy）。
 - Mac 版的窗口跟随降耗来自 PR #10（作者 yechu12138-sudo），播放优化来自 PR #12（作者 Zbcc0826）。
-- 程序以 GNU GPL v3 发布。动画素材的授权见各子项目的 `assets/LICENSE.md`（CC BY-NC-ND 4.0，只许个人使用，禁止二次上传）。
+- 程序以 GNU GPL v3 发布。动画素材的授权见各子项目的 `assets/LICENSE.md`（CC BY-NC-ND 4.0，可注明出处原样转发，禁止商用、禁止修改后再发布）。

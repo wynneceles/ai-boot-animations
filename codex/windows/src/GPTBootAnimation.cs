@@ -61,6 +61,34 @@ namespace GPTBootAnimation
             new Subtitle("Every answer... is already in my hand.", 3.2, 7.2),
             new Subtitle("All I lack... is your question.", 8.65, 11.6),
         };
+        /// 播哪一套动画："tarot" = 龙娘塔罗（原版），"sword" = 龙娘拔剑
+        public string Animation = "tarot";
+        /// 循环背景用哪一套，和开屏分开选
+        public string LoopAnimation = "tarot";
+        /// 拔剑版：最后 1 秒反光从剑格扫到剑尖（9.4–10.35s），浮层跟着反光一起淡出、露出界面
+        public double SwordFadeStartSeconds = 9.4;
+        public double SwordFadeDurationSeconds = 0.95;
+        public List<Subtitle> SwordSubtitles = new List<Subtitle> {
+            new Subtitle("The storm has passed...", 5.1, 6.6),
+            new Subtitle("Now, I'm listening.", 7.0, 8.3),
+        };
+        public static readonly string[] AnimationKeys = { "tarot", "sword" };
+        public static readonly string[] AnimationTitles = { "龙娘塔罗", "龙娘拔剑" };
+        public static string AnimationTitle(string k) { int i = Array.IndexOf(AnimationKeys, k); return i >= 0 ? AnimationTitles[i] : k; }
+        static bool HasAsset(string n) { return File.Exists(Path.Combine(App.AssetsDir, n)); }
+        // 包里没有拔剑素材（比如换了自己的动画）就整套按塔罗来：素材、字幕、淡出时间一起退回
+        public static bool Available(string key, bool loop)
+        {
+            if (key != "sword") return true;
+            return loop ? HasAsset("loop_sword-x2.mp4") || HasAsset("loop_sword.mp4") : HasAsset("intro_sword.mp4");
+        }
+        public bool IsSword { get { return Animation == "sword" && Available("sword", false); } }
+        public bool IsSwordLoop { get { return LoopAnimation == "sword" && Available("sword", true); } }
+        // 实际在用的那套（选了拔剑但素材不在 = 塔罗），菜单和设置窗口按这个显示
+        public string EffectiveAnimation { get { return IsSword ? "sword" : "tarot"; } }
+        public string EffectiveLoopAnimation { get { return IsSwordLoop ? "sword" : "tarot"; } }
+        public static string IntroFileFor(bool sword) { return sword ? "intro_sword.mp4" : "intro.mp4"; }
+        public static string StillFileFor(bool sword) { return sword ? "intro_sword-last.png" : "intro-last.png"; }
 
         public static string Dir { get { return Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "GPTBootAnimation"); } }
         public static string FilePath { get { return Path.Combine(Dir, "config.json"); } }
@@ -74,6 +102,24 @@ namespace GPTBootAnimation
         {
             object v; if (d.TryGetValue(k, out v) && v is bool) return (bool)v;
             return def;
+        }
+        static string A(Dictionary<string, object> d, string k, string def)
+        {
+            object v; if (d.TryGetValue(k, out v) && v is string && Array.IndexOf(AnimationKeys, (string)v) >= 0) return (string)v;
+            return def;
+        }
+        static List<Subtitle> Subs(Dictionary<string, object> d, string k, List<Subtitle> def)
+        {
+            object subs;
+            if (!d.TryGetValue(k, out subs) || !(subs is object[])) return def;
+            var list = new List<Subtitle>();
+            foreach (var o in (object[])subs)
+            {
+                var s = o as Dictionary<string, object>;
+                if (s == null || !s.ContainsKey("text")) continue;
+                list.Add(new Subtitle(Convert.ToString(s["text"]), D(s, "start", 0), D(s, "end", 0)));
+            }
+            return list;
         }
 
         public static Config Load()
@@ -96,18 +142,14 @@ namespace GPTBootAnimation
                         c.ShowSubtitles = B(d, "showSubtitles", c.ShowSubtitles);
                         c.SubtitleFadeSeconds = D(d, "subtitleFadeSeconds", c.SubtitleFadeSeconds);
                         c.SubtitleWidthRatio = D(d, "subtitleWidthRatio", c.SubtitleWidthRatio);
-                        object subs;
-                        if (d.TryGetValue("subtitles", out subs) && subs is object[])
-                        {
-                            var list = new List<Subtitle>();
-                            foreach (var o in (object[])subs)
-                            {
-                                var s = o as Dictionary<string, object>;
-                                if (s == null || !s.ContainsKey("text")) continue;
-                                list.Add(new Subtitle(Convert.ToString(s["text"]), D(s, "start", 0), D(s, "end", 0)));
-                            }
-                            c.Subtitles = list;
-                        }
+                        c.Subtitles = Subs(d, "subtitles", c.Subtitles);
+                        c.Animation = A(d, "animation", c.Animation);
+                        c.LoopAnimation = A(d, "loopAnimation", c.Animation); // 老设置没有这一项：循环跟开屏同一套
+                        // 手改坏了（负数、NaN、Infinity、太大）就用默认值：Infinity 会让淡出永远走不完
+                        double fs = D(d, "swordFadeStartSeconds", c.SwordFadeStartSeconds), fd = D(d, "swordFadeDurationSeconds", c.SwordFadeDurationSeconds);
+                        if (fs >= 0 && fs <= 60) c.SwordFadeStartSeconds = fs;
+                        if (fd >= 0.05 && fd <= 10) c.SwordFadeDurationSeconds = fd;
+                        c.SwordSubtitles = Subs(d, "swordSubtitles", c.SwordSubtitles);
                     }
                 }
             }
@@ -119,6 +161,18 @@ namespace GPTBootAnimation
         static string N(double v) { return v.ToString("0.###", CultureInfo.InvariantCulture); }
         static string L(bool v) { return v ? "true" : "false"; }
 
+        static void AppendSubs(StringBuilder sb, JavaScriptSerializer js, string key, List<Subtitle> list)
+        {
+            sb.Append("  \"" + key + "\" : [\n");
+            for (int i = 0; i < list.Count; i++)
+            {
+                var s = list[i];
+                sb.Append("    {\n      \"end\" : " + N(s.End) + ",\n      \"start\" : " + N(s.Start) + ",\n      \"text\" : " + js.Serialize(s.Text) + "\n    }");
+                sb.Append(i < list.Count - 1 ? ",\n" : "\n");
+            }
+            sb.Append("  ]");
+        }
+
         public void Save()
         {
             try
@@ -127,9 +181,11 @@ namespace GPTBootAnimation
                 var js = new JavaScriptSerializer();
                 var sb = new StringBuilder();
                 sb.Append("{\n");
+                sb.Append("  \"animation\" : " + js.Serialize(Animation) + ",\n");
                 sb.Append("  \"fadeDurationSeconds\" : " + N(FadeDurationSeconds) + ",\n");
                 sb.Append("  \"fadeStartSeconds\" : " + N(FadeStartSeconds) + ",\n");
                 sb.Append("  \"introVolume\" : " + N(IntroVolume) + ",\n");
+                sb.Append("  \"loopAnimation\" : " + js.Serialize(LoopAnimation) + ",\n");
                 sb.Append("  \"loopBackground\" : " + L(LoopBackground) + ",\n");
                 sb.Append("  \"playIntro\" : " + L(PlayIntro) + ",\n");
                 sb.Append("  \"residualAlpha\" : " + N(ResidualAlpha) + ",\n");
@@ -137,14 +193,10 @@ namespace GPTBootAnimation
                 sb.Append("  \"staticBackground\" : " + L(StaticBackground) + ",\n");
                 sb.Append("  \"subtitleFadeSeconds\" : " + N(SubtitleFadeSeconds) + ",\n");
                 sb.Append("  \"subtitleWidthRatio\" : " + N(SubtitleWidthRatio) + ",\n");
-                sb.Append("  \"subtitles\" : [\n");
-                for (int i = 0; i < Subtitles.Count; i++)
-                {
-                    var s = Subtitles[i];
-                    sb.Append("    {\n      \"end\" : " + N(s.End) + ",\n      \"start\" : " + N(s.Start) + ",\n      \"text\" : " + js.Serialize(s.Text) + "\n    }");
-                    sb.Append(i < Subtitles.Count - 1 ? ",\n" : "\n");
-                }
-                sb.Append("  ]\n}\n");
+                AppendSubs(sb, js, "subtitles", Subtitles); sb.Append(",\n");
+                sb.Append("  \"swordFadeDurationSeconds\" : " + N(SwordFadeDurationSeconds) + ",\n");
+                sb.Append("  \"swordFadeStartSeconds\" : " + N(SwordFadeStartSeconds) + ",\n");
+                AppendSubs(sb, js, "swordSubtitles", SwordSubtitles); sb.Append("\n}\n");
                 File.WriteAllText(FilePath, sb.ToString(), new UTF8Encoding(false));
             }
             catch (Exception e) { Log.W("设置文件写不了：" + e.Message); }
@@ -154,7 +206,7 @@ namespace GPTBootAnimation
     // ───────────────────────── 日志 ─────────────────────────
 
     /// 双显卡笔记本上 Windows 默认让新程序用核显，播 4K 视频会掉帧。
-    /// 启动时检查有没有两块以上显卡：有，就在「设置 → 系统 → 显示 → 图形」里把本程序设为「高性能」（等同用户手动去选）。
+    /// 现在默认不替用户选（让 Windows 决定）；旧版自动写的「高性能」会清掉一次，用户自己选过的不动。
     /// 用户自己在那里选过（不管选了什么）就不再动；只有一块显卡什么都不做。卸载时 uninstall.ps1 会删掉这一项。
     /// 双显卡机器差别很大（有的屏幕接在核显上，独显画完还要再搬一道，反而更费 CPU，#9），
     /// 所以托盘菜单和设置窗口里可以自己选「让 Windows 决定 / 省电 / 高性能」，选完自动重启小程序生效。
@@ -170,11 +222,20 @@ namespace GPTBootAnimation
                 {
                     if (k == null) return;
                     var cur = k.GetValue(exe) as string;
-                    if (cur != null) { Log.W("显卡偏好已有设置（" + cur + "），不改动"); return; }
-                    var gpus = ListGpus(); GpuPref.gpus = gpus;
-                    if (gpus.Count < 2) { Log.W("显卡：" + (gpus.Count == 0 ? "未识别" : string.Join("、", gpus)) + "，不用切换独显"); return; }
-                    k.SetValue(exe, "GpuPreference=2;", RegistryValueKind.String);
-                    Log.W("检测到多块显卡（" + string.Join("、", gpus) + "），已设为用高性能显卡渲染");
+                    // 以前检测到两块显卡就自动设成「高性能（独显）」。可很多游戏本的笔记本屏接在核显上，独显画完每一帧还要搬给核显，
+                    // 反而更卡（开屏一顿一顿、目标程序一忙就掉帧）；视频只有 1080p，核显完全播得动。现在默认交给 Windows 决定。
+                    // 旧版自动写的那条「独显」清掉一次（用户自己在菜单里选过的不动；选过的记号由 Set 写）
+                    string done = Path.Combine(Config.Dir, "gpu-default-windows"), chosen = Path.Combine(Config.Dir, "gpu-user-chosen");
+                    if (!File.Exists(done))
+                    {
+                        if (cur == "GpuPreference=2;" && !File.Exists(chosen))
+                        {
+                            k.DeleteValue(exe, false); cur = null;
+                            Log.W("旧版自动设成了独显渲染，改回让 Windows 决定（想用独显可以在菜单「渲染显卡」里选）");
+                        }
+                        try { Directory.CreateDirectory(Config.Dir); File.WriteAllText(done, "1"); } catch { }
+                    }
+                    Log.W("渲染显卡：" + (cur == null ? "让 Windows 决定（默认）" : cur));
                 }
             }
             catch (Exception ex) { Log.W("独显设置失败：" + ex.Message); }
@@ -189,7 +250,7 @@ namespace GPTBootAnimation
                 using (var k = Registry.CurrentUser.OpenSubKey(Key))
                 {
                     var cur = k == null ? null : k.GetValue(exe) as string;
-                    if (cur == null) return -1;
+                    if (cur == null) return 0;   // 没设过 = 让 Windows 决定
                     var m = System.Text.RegularExpressions.Regex.Match(cur, @"GpuPreference=(\d)");
                     return m.Success ? int.Parse(m.Groups[1].Value) : -1;
                 }
@@ -208,6 +269,7 @@ namespace GPTBootAnimation
                     if (k == null) return false;
                     k.SetValue(exe, "GpuPreference=" + pref + ";", RegistryValueKind.String);
                 }
+                try { Directory.CreateDirectory(Config.Dir); File.WriteAllText(Path.Combine(Config.Dir, "gpu-user-chosen"), "1"); } catch { } // 用户自己选过，以后不替用户改
                 Log.W("渲染显卡改为：" + Name(pref));
                 return true;
             }
@@ -636,6 +698,15 @@ namespace GPTBootAnimation
         public static bool ForceLegacyLoop;   // 测试用：--legacy-loop 强制老办法
         bool overlapLoop;
         string loopFile = "loop.mp4";
+        // 这一场用哪套动画：开屏一开场就定了（中途换只影响下次）；循环可以中途换（SwitchLoop）
+        readonly bool sword;
+        readonly string introFile, stillFile;
+        bool loopSword;
+        bool styleRetire;            // 这次撤旧画面是换循环样式：新画面走 0.5 秒就开始 0.5 秒叠化
+        long styleReadyMs = -1;      // 换样式的新播放器打开（停在第一帧可画）的时间；暂停中叠化按它计时
+        MediaElement fadingOut;      // 正在淡出的旧画面（淡完才释放；中途又换样式 / 收场时直接释放）
+        bool loopStale;              // 静态背景期间换了循环样式，还没关掉的旧播放器是旧样式
+        bool alphaEaseIn;            // 拔剑版透出：先慢后快（跟着剑光）
         MediaElement handFrom, handTo; DateTime handT0;
         double handLead;                      // 新播放器起步慢多少秒，下次提前这么多开播（自动学）
         int handoffs;
@@ -674,31 +745,56 @@ namespace GPTBootAnimation
         Image stillGone;             // 正在淡出撤掉的静态图（这时又打开静态背景就把它接回来）
         bool isStatic, stillLeaving; // stillLeaving：关掉静态背景后，新播放器稳稳动起来之前静态图先盖着
         bool introClosing;           // 开屏播放器已经在淡出 / 已经关掉
+        // ── 开屏起步：先静音打开、停在第一帧，解码器准备好了再出声、淡入（以前一开始就淡到黑底，画面没出来时只有声音、黑两秒）──
+        bool introPrimed;            // 开屏已经正式开始放（出声、淡入）
+        bool introShown;             // 开屏真的起播过（有画面可以盖着）
+        long introOpenedMs = -1, introDeadlineMs;
+        // 开屏时循环播放器晚点再建：一启动就同时打开三个视频，正赶上目标程序自己也在启动，最容易卡、黑屏
+        public const double LoopCreateAfterSec = 2.0;
         int staticToken;
         bool stillMissingLogged;
 
         static string Asset(string name) { return Path.Combine(App.AssetsDir, name); }
 
+        /// 有 loop-x2.mp4（循环段连放两遍）就用「重叠交接」；
+        /// 用户放了自己的 loop.mp4（比 loop-x2.mp4 新）或只有 loop.mp4，就用老办法，免得换的视频被无视。拔剑那套是 loop_sword(-x2).mp4
+        void PickLoopFile()
+        {
+            string b = loopSword ? "loop_sword" : "loop";
+            string x2 = Asset(b + "-x2.mp4"), single = Asset(b + ".mp4");
+            overlapLoop = !ForceLegacyLoop && File.Exists(x2)
+                && !(File.Exists(single) && File.GetLastWriteTimeUtc(single) > File.GetLastWriteTimeUtc(x2).AddSeconds(2));
+            loopFile = overlapLoop ? b + "-x2.mp4" : b + ".mp4";
+            Log.W(overlapLoop ? "循环段：重叠交接（" + loopFile + "）" : "循环段：放完再接（" + loopFile + "）");
+        }
+
+        List<Subtitle> Subs { get { return sword ? config.SwordSubtitles : config.Subtitles; } }
+        bool KeepsBg() { return config.LoopBackground || (config.StaticBackground && StillUsable(stillFile, introFile)); }
+
         public Show(Target t, Config c, bool withIntro, Action onDone)
         {
             Target = t; config = c; this.withIntro = withIntro; this.onDone = onDone;
+            sword = c.IsSword; introFile = Config.IntroFileFor(sword); stillFile = Config.StillFileFor(sword); loopSword = c.IsSwordLoop;
 
             grid = new Grid { Background = withIntro ? Brushes.Black : Brushes.Transparent, ClipToBounds = true };
-            // 有 loop-x2.mp4（循环段连放两遍）就用「重叠交接」；
-            // 用户放了自己的 loop.mp4（比 loop-x2.mp4 新）或只有 loop.mp4，就用老办法，免得换的视频被无视
-            string x2 = Asset("loop-x2.mp4"), single = Asset("loop.mp4");
-            overlapLoop = !ForceLegacyLoop && File.Exists(x2)
-                && !(File.Exists(single) && File.GetLastWriteTimeUtc(single) > File.GetLastWriteTimeUtc(x2).AddSeconds(2));
-            loopFile = overlapLoop ? "loop-x2.mp4" : "loop.mp4";
-            Log.W(overlapLoop ? "循环段：重叠交接（loop-x2.mp4）" : "循环段：放完再接（loop.mp4）");
+            if (withIntro) Log.W("开屏：" + introFile);
+            PickLoopFile();
             // 直接开背景 + 静态背景：根本不建循环播放器，直接盖最后一帧
             BitmapSource startStill = !withIntro && config.StaticBackground ? LoadStill() : null;
-            if (startStill == null) CreateLoops();
+            if (startStill == null && !withIntro) CreateLoops(); // 有开屏时循环播放器等开屏放稳了再建（EnsureLoops）
 
             if (withIntro)
             {
-                intro = MakePlayer("intro.mp4", false);
+                intro = MakePlayer(introFile, false);
                 intro.Volume = config.IntroVolume;
+                intro.IsMuted = true; intro.ScrubbingEnabled = true; // 先静音打开、停在第一帧（StartIntro 再出声）
+                intro.MediaOpened += delegate
+                {
+                    if (introPrimed || introOpenedMs >= 0) return;
+                    try { intro.Pause(); intro.Position = TimeSpan.Zero; introOpenedMs = clock.ElapsedMilliseconds; }
+                    catch (Exception ex) { Log.W("开屏停第一帧失败：" + ex.Message); introOpenedMs = clock.ElapsedMilliseconds; }
+                };
+                intro.MediaFailed += delegate { if (!introGone) disp.BeginInvoke(new Action(delegate { IntroBroken("开屏视频播不了"); })); };
                 Panel.SetZIndex(intro, 2);
                 grid.Children.Add(intro);
                 intro.MediaEnded += delegate { IntroEnded(); };
@@ -751,7 +847,7 @@ namespace GPTBootAnimation
             {
                 var topGrid = root;
                 sub = new SubtitleElement { WidthRatio = config.SubtitleWidthRatio };
-                if (config.Subtitles.Count > 0) sub.RefText = config.Subtitles[0].Text;
+                if (Subs.Count > 0) sub.RefText = Subs[0].Text;
                 topGrid.Children.Add(sub);
                 skipBtn = new Border
                 {
@@ -781,9 +877,9 @@ namespace GPTBootAnimation
 
             if (withIntro)
             {
-                intro.Play();
-                RampAlpha(1, 0.3, null);
-                Log.W("开始播放开屏动画，窗口 " + Target.Hwnd + " " + RectStr(lastRect));
+                intro.Play(); // 静音打开，打开后停在第一帧；Tick 里等第一帧准备好再 StartIntro
+                introDeadlineMs = clock.ElapsedMilliseconds + 4000;
+                Log.W("打开开屏动画，窗口 " + Target.Hwnd + " " + RectStr(lastRect));
             }
             else
             {
@@ -908,7 +1004,7 @@ namespace GPTBootAnimation
                 m.MediaOpened += delegate
                 {
                     if (primed) return; primed = true;
-                    if ((m != activeLoop && m != handTo) || phase == Phase.Intro || paused) { m.Pause(); m.Position = TimeSpan.Zero; }
+                    if ((m != activeLoop && m != handTo) || phase == Phase.Intro || !introGone || paused) { m.Pause(); m.Position = TimeSpan.Zero; }
                 };
                 m.Play();
             }
@@ -935,27 +1031,92 @@ namespace GPTBootAnimation
             activeLoop = loopA;
         }
 
+        /// 循环播放器还没建就建（开屏放稳后、开屏放完、点跳过时）
+        void EnsureLoops()
+        {
+            if (loopA == null && phase != Phase.Done) CreateLoops();
+        }
+
+        /// 开屏第一帧准备好了（或等太久）：出声、从头放、淡入
+        void StartIntro(string how)
+        {
+            if (introPrimed || intro == null) return;
+            introPrimed = true;
+            if (introGone || (phase != Phase.Intro && phase != Phase.Revealed)) return; // 已经跳过 / 正在收掉
+            intro.IsMuted = false; intro.Volume = config.IntroVolume;
+            intro.Play();
+            introShown = true;
+            RampAlpha(1, 0.3, null);
+            Log.W("开始播放开屏动画（" + how + "）");
+        }
+
+        /// 开屏播不了：不再盖着黑底干等，按设置直接进背景（静态 / 循环）或收掉，跟点了「跳过」一样
+        void IntroBroken(string why)
+        {
+            if (introGone || introClosing) return;
+            if (phase == Phase.Intro) { Log.W(why + "，跳过开屏"); SkipIntro(); }
+            else if (phase == Phase.Revealed) { Log.W(why + "（已透出），当作开屏放完"); IntroEnded(); } // 开屏尾巴坏了：按放完处理，进静态 / 循环或淡出
+        }
+
+        /// 开着静态背景且最后一帧图能用（真解一次，成功的记住）。用来决定：要不要建循环播放器、关了循环背景时还留不留背景
+        static bool StillUsable(string pngName, string mp4Name)
+        {
+            string png = Asset(pngName), mp4 = Asset(mp4Name);
+            try
+            {
+                if (!File.Exists(png) || (File.Exists(mp4) && File.GetLastWriteTimeUtc(mp4) > File.GetLastWriteTimeUtc(png).AddSeconds(2))) return false;
+                // 文件在、时间对还不够，坏图解不出来也算用不了；解一次按「路径 + 修改时间」记住，不重复解
+                string key = png + "|" + File.GetLastWriteTimeUtc(png).Ticks;
+                lock (stillChecked)
+                {
+                    DateTime failedAt;
+                    if (stillChecked.TryGetValue(key, out failedAt))
+                    {
+                        if (failedAt == DateTime.MinValue) return true;                    // 解成功过
+                        if ((DateTime.UtcNow - failedAt).TotalSeconds < 10) return false; // 刚失败过（比如被别的程序占着），过会儿再试
+                    }
+                    bool ok;
+                    try
+                    {
+                        var b = new BitmapImage();
+                        b.BeginInit(); b.CacheOption = BitmapCacheOption.OnLoad; b.CreateOptions = BitmapCreateOptions.IgnoreImageCache;
+                        b.UriSource = new Uri(png, UriKind.Absolute); b.EndInit();
+                        ok = b.PixelWidth > 0;
+                    }
+                    catch { ok = false; }
+                    stillChecked[key] = ok ? DateTime.MinValue : DateTime.UtcNow;
+                    return ok;
+                }
+            }
+            catch { return false; }
+        }
+
+        static readonly Dictionary<string, DateTime> stillChecked = new Dictionary<string, DateTime>(); // MinValue = 解成功；其余 = 上次失败时间
+
+        /// 开屏之后还留不留背景：开着循环背景，或者开着静态背景且图能用（#关了循环、只开静态背景的人以前开屏完就什么都没了）
+        public static bool KeepsBackground(Config c) { return c.LoopBackground || (c.StaticBackground && StillUsable(Config.StillFileFor(c.IsSword), Config.IntroFileFor(c.IsSword))); }
+
         // ── 静态背景 ──
 
         /// 开屏最后一帧：发布包里跟视频一起带的 intro-last.png（release.sh 用 ffmpeg 从 intro.mp4 抽出来）。
         /// 用户换了自己的 intro.mp4（比图片新）就不用这张图，免得停在对不上的画面上，照常放循环
         BitmapSource LoadStill()
         {
-            string png = Asset("intro-last.png"), mp4 = Asset("intro.mp4");
+            string png = Asset(stillFile), mp4 = Asset(introFile);
             string why = null;
             try
             {
-                if (!File.Exists(png)) why = "没有 intro-last.png";
-                else if (File.Exists(mp4) && File.GetLastWriteTimeUtc(mp4) > File.GetLastWriteTimeUtc(png).AddSeconds(2)) why = "intro.mp4 比 intro-last.png 新（换过开屏视频）";
+                if (!File.Exists(png)) why = "没有 " + stillFile;
+                else if (File.Exists(mp4) && File.GetLastWriteTimeUtc(mp4) > File.GetLastWriteTimeUtc(png).AddSeconds(2)) why = introFile + " 比 " + stillFile + " 新（换过开屏视频）";
                 else
                 {
                     var b = new BitmapImage();
-                    b.BeginInit(); b.CacheOption = BitmapCacheOption.OnLoad; b.UriSource = new Uri(png, UriKind.Absolute); b.EndInit();
+                    b.BeginInit(); b.CacheOption = BitmapCacheOption.OnLoad; b.CreateOptions = BitmapCreateOptions.IgnoreImageCache; b.UriSource = new Uri(png, UriKind.Absolute); b.EndInit();
                     b.Freeze();
                     return b;
                 }
             }
-            catch (Exception ex) { why = "intro-last.png 读不了：" + ex.Message; }
+            catch (Exception ex) { why = stillFile + " 读不了：" + ex.Message; }
             if (!stillMissingLogged) { stillMissingLogged = true; Log.W(why + "，静态背景用不了，照常放循环"); }
             return null;
         }
@@ -973,13 +1134,18 @@ namespace GPTBootAnimation
                 if (!introGone) { introGone = true; HideSubtitles(); CloseTop(); }
                 EnterStatic(img, fade, fade);
             }
-            else if (!config.StaticBackground && isStatic) LeaveStatic();
+            else if (!config.StaticBackground && isStatic)
+            {
+                if (config.LoopBackground) LeaveStatic();
+                else { Log.W("静态背景关掉，循环背景也关着，淡出"); Finish(false); }
+            }
         }
 
         /// 盖上最后一帧（fade 秒淡入），stopAfter 秒后把所有播放器停掉关掉——不只是暂停，解码器都释放
         void EnterStatic(BitmapSource img, double fade, double stopAfter)
         {
             isStatic = true;
+            styleRetire = false;
             int token = ++staticToken;
             paused = false; userPaused = false; // 静态背景本来就不动，「暂停」用不上；关掉静态背景后循环照常放
             pendingAt = 0;               // 排着的重建作废
@@ -1022,6 +1188,15 @@ namespace GPTBootAnimation
             // 已经消失的原因会在重查时连同豁免一起清掉，仍成立的继续沿用豁免
             autoWhy &= ~(AutoCovered | AutoIdle);
             nextCheckCoverTime = 0; nextIdleCheckMs = 0;
+            if (loopA != null && loopStale)
+            {
+                // 静态图还没盖稳、旧播放器没来得及关时换过循环样式：按新样式重建（静态图盖着看不见）
+                swapFrom = null; swapTo = null; handFrom = null; handTo = null;
+                DropCandidate();
+                foreach (var m in new[] { loopA, loopB, retiring }) DisposePlayer(m);
+                loopA = null; loopB = null; activeLoop = null; retiring = null;
+            }
+            loopStale = false;
             if (loopA == null) CreateLoops();   // 播放器已经关掉了就重建
             else if (activeLoop != null) activeLoop.Play(); // 还在淡入、没来得及关：接着放（进静态前若暂停过，这里恢复）
             if (intro != null && !introClosing)
@@ -1112,6 +1287,7 @@ namespace GPTBootAnimation
         void CheckSwap()
         {
             if (swapFrom == null) return;
+            if (paused) { swapT0 = DateTime.Now; return; } // 暂停着进度不会走，别催也别撤，继续后重新计时
             if (swapTo.Position.TotalSeconds > (swapFrom == intro ? 0.15 : 0.06)) { FinishSwap(); return; }
             if (!swapKicked && (DateTime.Now - swapT0).TotalSeconds > 1.5)
             {
@@ -1131,7 +1307,7 @@ namespace GPTBootAnimation
                 var iv = intro;
                 introClosing = true;
                 var fade = new DoubleAnimation(0, TimeSpan.FromSeconds(0.25));
-                fade.Completed += delegate { iv.Visibility = Visibility.Collapsed; iv.Stop(); iv.Close(); };
+                fade.Completed += delegate { iv.Visibility = Visibility.Collapsed; try { iv.Stop(); iv.Close(); } catch { } }; // 开屏打不开时关它也可能报错
                 iv.BeginAnimation(UIElement.OpacityProperty, fade);
                 return;
             }
@@ -1266,7 +1442,16 @@ namespace GPTBootAnimation
             double p = -1;
             try { if (activeLoop != null) p = activeLoop.Position.TotalSeconds; } catch { }
             Log.W("循环背景自动恢复（" + why + "）：第 " + recoveries + " 次，已循环 " + laps + " 圈，当时进度 " + p.ToString("0.00", CultureInfo.InvariantCulture) + " 秒");
-            if (swapFrom != null && swapFrom == intro) FinishSwap(); // 开屏还盖着就收掉
+            styleRetire = false; // 普通重建：旧画面按原来的 1 秒 + 0.25 秒撤
+            ReplaceLoops(now);
+            verifying = true;
+            return true;
+        }
+
+        /// 换一对新的循环播放器：屏幕上正看到的旧画面先盖在最上面，新的动起来后 CheckRetire 再淡掉它
+        void ReplaceLoops(long now)
+        {
+            if (fadingOut != null) { var f = fadingOut; fadingOut = null; f.BeginAnimation(UIElement.OpacityProperty, null); DisposePlayer(f); }
             // 正在接缝的话，屏幕上看到的是还盖着的旧播放器，留它盖着；
             // 上一次重建的新播放器还没动起来、旧画面还盖着的话，屏幕上看到的是那个旧画面，继续让它盖着
             var old = retiring != null ? retiring : swapFrom != null ? swapFrom : activeLoop;
@@ -1277,6 +1462,7 @@ namespace GPTBootAnimation
             if (loopB != old) DisposePlayer(loopB);
             if (old != null)
             {
+                if (old == intro) introClosing = true; // 开屏还盖着：让它当旧画面继续盖，新循环动起来再淡出关掉
                 old.MediaEnded -= OnLoopEnded; old.MediaFailed -= OnLoopFailed;
                 Panel.SetZIndex(old, 3);
                 retiring = old; retireT0 = now;
@@ -1286,20 +1472,90 @@ namespace GPTBootAnimation
             Panel.SetZIndex(loopA, 1); Panel.SetZIndex(loopB, 0);
             grid.Children.Add(loopA); grid.Children.Add(loopB);
             activeLoop = loopA; // MakePlayer 里已经 Play 了；activeLoop 是它，打开后不会被停在第一帧
-            verifying = true;
             lastMoveMs = now; lastPos = -1;
-            return true;
+        }
+
+        /// 换循环样式（菜单 / 设置窗口里换了）：正在放循环背景就马上叠化过去。新播放器在下面先放，
+        /// 走过 0.5 秒（刚开头那零点几秒可能黑一两帧）后旧画面 0.5 秒淡出（同 Mac 版和 AI Wallpaper 的叠化）。
+        /// 开屏还盖着时直接换掉看不见的循环播放器；静态背景盖着时只记下，关掉静态背景后用新样式
+        public void SwitchLoop(bool toSword)
+        {
+            if (toSword == loopSword) return;
+            loopSword = toSword;
+            DropFailRebuild();   // 旧播放器报错排着的重建作废：马上就换成新的了（唤醒类的保留）
+            PickLoopFile();
+            if (phase == Phase.Done || phase == Phase.Ending) return;
+            if (loopA == null) { Log.W("[loop-switch-intro] 循环样式换成 " + loopFile + "（循环播放器还没建，建的时候直接用）"); return; }
+            if (isStatic) { loopStale = true; Log.W("静态背景盖着，循环样式记成 " + loopFile + "，关掉静态背景后生效"); return; }
+            DropCandidate();
+            if (!introGone)
+            {
+                // 开屏还盖在上面，循环播放器看不见：直接换成新样式的
+                swapFrom = null; swapTo = null; handFrom = null; handTo = null;
+                if (retiring != null) { DisposePlayer(retiring); retiring = null; }
+                DisposePlayer(loopA); DisposePlayer(loopB);
+                loopA = null; loopB = null; activeLoop = null;
+                CreateLoops();
+                Log.W("[loop-switch-intro] 开屏还没放完，循环样式直接换成 " + loopFile);
+                return;
+            }
+            Log.W("[loop-switch] 换循环样式 → " + loopFile + "，新画面动起来后 0.5 秒叠化");
+            styleRetire = true;
+            ReplaceLoops(clock.ElapsedMilliseconds);
+            WatchStyleReady();
+        }
+
+        void DropFailRebuild() { if (pendingAt > 0 && pendingWhy == "播放器报错") pendingAt = 0; }
+
+        void WatchStyleReady()
+        {
+            styleReadyMs = -1;
+            var na = loopA;
+            if (na == null) return;
+            na.MediaOpened += delegate { if (loopA == na && styleRetire) styleReadyMs = clock.ElapsedMilliseconds; };
         }
 
         void CheckRetire(long now)
         {
-            if (retiring == null || paused) return;
+            if (retiring == null) return;
+            if (paused)
+            {
+                // 暂停着换了循环样式：新播放器打开后停在第一帧（ScrubbingEnabled 会画出来），照样 0.5 秒叠化过去，不等「继续」
+                if (!styleRetire) return;
+                if (styleReadyMs < 0)
+                {
+                    if (now - retireT0 > 6000 && RebuildLoops("暂停中换循环样式，新播放器 6 秒没打开"))
+                    {
+                        styleRetire = true; WatchStyleReady();   // 重建出来的还是新样式，照样叠化
+                        DropFailRebuild();
+                    }
+                    return;
+                }
+                if (now - styleReadyMs < 300) return;   // 刚打开、定位到第一帧还要一点时间才画出来
+                var pr = retiring; retiring = null; styleRetire = false; fadingOut = pr;
+                Log.W("[loop-fade] 暂停中换循环样式：新样式第一帧已就绪，0.5 秒叠化");
+                var pf = new DoubleAnimation(0, TimeSpan.FromSeconds(0.5));
+                pf.Completed += delegate { if (fadingOut == pr) fadingOut = null; DisposePlayer(pr); };
+                pf.Completed += delegate { Log.W("[loop-fade-done] 旧样式淡出完成"); };
+                pr.BeginAnimation(UIElement.OpacityProperty, pf);
+                return;
+            }
             // 新播放器稳稳走过 1 秒才撤旧画面，而且 0.25 秒淡出、不是一下拿掉。
             // 云端实测：新播放器进度刚过 0.3 秒时画面还会黑一两帧，那时撤掉旧画面就闪黑；以前 2.5 秒没动也照撤，撤完是一块空白
-            if (activeLoop.Position.TotalSeconds < 1.0 && now - retireT0 < 20000) return;
+            // 换循环样式时新画面走 0.5 秒就开始叠化、0.5 秒淡完，整个淡入淡出不超过 0.5 秒
+            if (activeLoop.Position.TotalSeconds < (styleRetire ? 0.5 : 1.0) && now - retireT0 < 20000) return;
             var r = retiring; retiring = null;
-            var fade = new DoubleAnimation(0, TimeSpan.FromSeconds(0.25));
-            fade.Completed += delegate { DisposePlayer(r); };
+            var fade = new DoubleAnimation(0, TimeSpan.FromSeconds(styleRetire ? 0.5 : 0.25));
+            bool styled = styleRetire;
+            if (styled) Log.W("[loop-fade] 新循环样式动起来了，0.5 秒叠化");
+            styleRetire = false;
+            fadingOut = r;
+            fade.Completed += delegate
+            {
+                if (fadingOut == r) fadingOut = null;
+                DisposePlayer(r);
+                if (styled) Log.W("[loop-fade-done] 旧样式淡出完成");
+            };
             r.BeginAnimation(UIElement.OpacityProperty, fade);
         }
 
@@ -1358,10 +1614,10 @@ namespace GPTBootAnimation
 
         void IntroEnded()
         {
-            if (introGone) return;
+            if (introGone || phase == Phase.Done || phase == Phase.Ending) return;
             introGone = true;
             // 静态背景：不接循环段，最后一帧原样停住，静态图盖上去（和开屏最后一帧是同一张画面，看不出切换）
-            BitmapSource img = config.StaticBackground && config.LoopBackground && (phase == Phase.Intro || phase == Phase.Revealed) ? LoadStill() : null;
+            BitmapSource img = config.StaticBackground && (phase == Phase.Intro || phase == Phase.Revealed) ? LoadStill() : null;
             if (img != null)
             {
                 Log.W("开屏放完，停在最后一帧（静态背景）");
@@ -1370,7 +1626,14 @@ namespace GPTBootAnimation
                 CloseTop();
                 return;
             }
+            if (!config.LoopBackground)
+            {
+                Log.W("开屏放完，循环背景关着、静态背景用不了，淡出");
+                if (phase == Phase.Intro) Reveal(false); else Finish(false);
+                return;
+            }
             Log.W("开屏放完，接循环段");
+            EnsureLoops();
             loopA.Play();
             activeLoop = loopA;
             BeginSwap(intro, loopA); // 开屏停在最后一帧盖着，循环段动起来再撤
@@ -1411,11 +1674,19 @@ namespace GPTBootAnimation
             }
             Watchdog(now);
 
+            if (!introPrimed && intro != null && !introGone)
+            {
+                if (introOpenedMs >= 0 && now - introOpenedMs >= 120) StartIntro("第一帧已就绪");
+                else if (introOpenedMs < 0 && now >= introDeadlineMs) IntroBroken("开屏视频 4 秒还没打开");
+            }
             if (!introGone && intro != null)
             {
                 double t = intro.Position.TotalSeconds;
-                if (phase == Phase.Intro && t >= config.FadeStartSeconds) Reveal(false);
-                UpdateSubtitle(t);
+                // 开屏放稳了再建循环播放器；开着静态背景（图能用）就不建，开屏放完直接定格
+                if (loopA == null && introPrimed && t >= LoopCreateAfterSec && config.LoopBackground && (phase == Phase.Intro || phase == Phase.Revealed)
+                    && !isStatic && !(config.StaticBackground && StillUsable(stillFile, introFile))) EnsureLoops();
+                if (introPrimed && phase == Phase.Intro && t >= (sword ? config.SwordFadeStartSeconds : config.FadeStartSeconds)) Reveal(false); // 正式起播前不透出（fadeStartSeconds 设成 0 也不会卡在预热）
+                if (introPrimed) UpdateSubtitle(t);
             }
             if (waitFrame)
             {
@@ -1426,7 +1697,7 @@ namespace GPTBootAnimation
             if (alphaDur >= 0 && !waitFrame)
             {
                 double k = alphaDur <= 0 ? 1 : Math.Min(1, (DateTime.Now - alphaT0).TotalSeconds / alphaDur);
-                k = k * k * (3 - 2 * k);
+                k = alphaEaseIn ? k * k * k : k * k * (3 - 2 * k);
                 SetAlpha(alphaFrom + (alphaTo - alphaFrom) * k);
                 if (k >= 1) { alphaDur = -1; var then = alphaThen; alphaThen = null; if (then != null) then(); }
             }
@@ -1643,7 +1914,7 @@ namespace GPTBootAnimation
 
         void RampAlpha(double to, double seconds, Action then)
         {
-            alphaFrom = alpha; alphaTo = to; alphaT0 = DateTime.Now; alphaDur = Math.Max(0, seconds); alphaThen = then;
+            alphaFrom = alpha; alphaTo = to; alphaT0 = DateTime.Now; alphaDur = Math.Max(0, seconds); alphaThen = then; alphaEaseIn = false;
         }
 
         void RampVolume(double to, double seconds)
@@ -1664,16 +1935,17 @@ namespace GPTBootAnimation
             if (sub == null || !config.ShowSubtitles) return;
             double fade = Math.Max(0.01, config.SubtitleFadeSeconds);
             int idx = -1;
-            for (int i = 0; i < config.Subtitles.Count; i++)
-                if (t >= config.Subtitles[i].Start && t <= config.Subtitles[i].End) { idx = i; break; }
+            var subs = Subs;
+            for (int i = 0; i < subs.Count; i++)
+                if (t >= subs[i].Start && t <= subs[i].End) { idx = i; break; }
             if (idx < 0)
             {
                 if (currentSub >= 0 && sub.Opacity > 0) Log.W("字幕 " + (currentSub + 1) + " 消失，视频时间 " + t.ToString("0.000"));
                 sub.Opacity = 0; currentSub = idx >= 0 ? idx : currentSub;
-                if (currentSub == config.Subtitles.Count - 1 && phase != Phase.Intro) CloseTop(); // 最后一句放完，字幕层收掉
+                if (currentSub == subs.Count - 1 && phase != Phase.Intro) CloseTop(); // 最后一句放完，字幕层收掉
                 return;
             }
-            var s = config.Subtitles[idx];
+            var s = subs[idx];
             if (idx != currentSub) { currentSub = idx; sub.SetText(s.Text); Log.W("字幕 " + (idx + 1) + " 出现，视频时间 " + t.ToString("0.000")); }
             sub.Opacity = Math.Max(0, Math.Min(1, Math.Min((t - s.Start) / fade, (s.End - t) / fade)));
         }
@@ -1694,13 +1966,16 @@ namespace GPTBootAnimation
             SetClickThrough(topH);
             grid.Background = Brushes.Transparent;
             if (skipBtn != null) skipBtn.Visibility = Visibility.Collapsed; // 进入循环背景后不再显示「跳过」
-            if (!config.LoopBackground)
+            bool swordEase = sword && !quick;   // 拔剑版跟着剑光淡出：先慢后快，不是匀速
+            if (!KeepsBg())
             {
                 Log.W("进入循环帧，循环背景已关，淡出");
-                Finish(false); return;
+                if (swordEase) Finish(false, config.SwordFadeDurationSeconds, true); else Finish(false);
+                return;
             }
             Log.W("进入循环帧，透出界面");
-            RampAlpha(config.ResidualAlpha, quick ? 0.9 : config.FadeDurationSeconds, null);
+            RampAlpha(config.ResidualAlpha, quick ? 0.9 : sword ? config.SwordFadeDurationSeconds : config.FadeDurationSeconds, null);
+            alphaEaseIn = swordEase;
         }
 
         /// 点「跳过」：开着循环背景就淡出开屏、接到循环段，否则整个关掉
@@ -1708,7 +1983,8 @@ namespace GPTBootAnimation
         {
             if (phase != Phase.Intro) return;
             Log.W("点了跳过开屏");
-            if (!config.LoopBackground) { Finish(true); return; }
+            if (!KeepsBg()) { Finish(true); return; }
+            introPrimed = true; // 还在等第一帧时点了跳过：不再起播
             HideSubtitles();
             BitmapSource img = config.StaticBackground ? LoadStill() : null;
             if (img != null)
@@ -1717,12 +1993,25 @@ namespace GPTBootAnimation
                 Panel.SetZIndex(intro, 6);
                 EnterStatic(img, 0, 0.9);
             }
+            else if (loopA == null)
+            {
+                // 开屏头两秒就点了跳过，循环播放器还没建：现建，开屏先盖着（声音照样淡出），循环段动起来再撤开屏，不露空
+                EnsureLoops(); loopA.Play(); activeLoop = loopA;
+                introGone = true;
+                // 开屏一帧都没放出来（打不开 / 还在等第一帧）：没有画面可盖，外壳是黑底，等循环出了帧再淡入
+                if (!introShown && !Dev.PerPixel) { waitFrame = true; ApplyAlpha(true); }
+                RampVolume(0, 0.9);
+                BeginSwap(intro, loopA);
+                Reveal(true);
+                CloseTop();
+                return;
+            }
             else { loopA.Play(); activeLoop = loopA; }
             introGone = true;
             var fade = new DoubleAnimation(0, TimeSpan.FromSeconds(0.9)) { EasingFunction = new SineEase { EasingMode = EasingMode.EaseInOut } };
             var iv = intro;
             introClosing = true;
-            fade.Completed += delegate { iv.Visibility = Visibility.Collapsed; iv.Stop(); iv.Close(); };
+            fade.Completed += delegate { iv.Visibility = Visibility.Collapsed; try { iv.Stop(); iv.Close(); } catch { } }; // 开屏打不开时关它也可能报错
             intro.BeginAnimation(UIElement.OpacityProperty, fade);
             RampVolume(0, 0.9); // 开屏音效随画面一起淡出
             Reveal(true);
@@ -1741,17 +2030,20 @@ namespace GPTBootAnimation
             UpdateStatic(0.5); // 菜单 / 设置窗口里开关静态背景时马上切换
         }
 
-        public void Finish(bool fast)
+        public void Finish(bool fast) { Finish(fast, -1, false); }
+
+        public void Finish(bool fast, double duration, bool easeIn)
         {
             if (phase == Phase.Ending || phase == Phase.Done) return;
             phase = Phase.Ending;
             clickThrough = true; EnsureOverlayStyle(true);
-            double d = fast ? 0.4 : 1.2;
+            double d = duration > 0 ? duration : fast ? 0.4 : 1.2;
             Log.W(fast ? "关闭（跳过）" : "淡出");
             if (skipBtn != null) skipBtn.Visibility = Visibility.Collapsed;
             HideSubtitles();
             RampVolume(0, d);
             RampAlpha(0, d, Teardown);
+            alphaEaseIn = easeIn;
         }
 
         public void Teardown()
@@ -1763,7 +2055,7 @@ namespace GPTBootAnimation
             hooks.Clear();
             try { SystemEvents.SessionSwitch -= onSession; SystemEvents.DisplaySettingsChanged -= onDisplay; } catch { }
             if (powerNotify != IntPtr.Zero) { try { Native.UnregisterPowerSettingNotification(powerNotify); } catch { } powerNotify = IntPtr.Zero; }
-            foreach (var m in new[] { intro, loopA, loopB, retiring, candidate })
+            foreach (var m in new[] { intro, loopA, loopB, retiring, candidate, fadingOut })
                 if (m != null) { try { m.Stop(); m.Close(); } catch { } }
             CloseTop();
             try
@@ -1867,14 +2159,14 @@ namespace GPTBootAnimation
             // 窗口隐藏（AutoHidden）优先决定暂停，绕过开屏尾段 / 首帧 / 静态交接 / 重建等待；恢复可见后再走现有交接逻辑
             bool autoHidden = (active & AutoHidden) != 0;
             bool handoffPending = !hidden && (waitFrame || stillLeaving);
-            bool autoDefer = !introGone || retiring != null || swapFrom != null || handoffPending;
+            bool autoDefer = !introGone || (retiring != null && !(paused && styleRetire)) || swapFrom != null || handoffPending;
             bool want = autoHidden || (userPaused && !handoffPending) || (active != 0 && !autoDefer);
             if (want == paused) return;
             if (want)
             {
-                if (swapFrom != null) FinishSwap();   // 正在接缝：先接完
+                if (swapFrom != null && swapFrom != intro) FinishSwap();   // 正在接缝：先接完（开屏还盖着等循环出帧时留它盖着，继续后再撤）
                 if (handTo != null) { handTo.Pause(); handTo.Position = TimeSpan.Zero; handFrom = null; handTo = null; } // 正在重叠交接：新的退回待命
-                foreach (var m in new[] { intro, loopA, loopB, retiring }) // retiring：重建时还盖在最上面的旧画面（只有手动暂停会赶上它，自动暂停等重建完）
+                foreach (var m in new[] { intro, loopA, loopB, retiring, fadingOut }) // retiring：重建时还盖在最上面的旧画面（只有手动暂停会赶上它，自动暂停等重建完）
                     if (m != null) { try { m.Pause(); } catch { } }
                 paused = true;
             }
@@ -1921,7 +2213,7 @@ namespace GPTBootAnimation
     {
         readonly App app;
         CheckBox introBox, loopBox, staticBox;
-        ComboBox gpuBox;
+        ComboBox gpuBox, introAnimBox, loopAnimBox;
         Slider alphaSlider, volSlider;
         TextBlock alphaVal, volVal;
         bool loading;
@@ -1942,7 +2234,11 @@ namespace GPTBootAnimation
             introBox.Click += delegate { Changed(); };
             loopBox.Click += delegate { Changed(); };
             staticBox.Click += delegate { Changed(); };
-            sp.Children.Add(introBox); sp.Children.Add(loopBox); sp.Children.Add(staticBox);
+            sp.Children.Add(introBox);
+            introAnimBox = AnimBox(sp, "开屏：", false);
+            sp.Children.Add(loopBox);
+            loopAnimBox = AnimBox(sp, "循环：", true);
+            sp.Children.Add(staticBox);
             sp.Children.Add(new TextBlock { Text = "两个都不勾 = 原装 ChatGPT", Foreground = Brushes.Gray, FontSize = 12, Margin = new Thickness(0, 0, 0, 10) });
 
             alphaSlider = MakeSlider(sp, "背景不透明度", 0.8, out alphaVal);
@@ -1971,6 +2267,23 @@ namespace GPTBootAnimation
             Refresh();
         }
 
+        ComboBox AnimBox(StackPanel sp, string label, bool loop)
+        {
+            var row = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(22, 0, 0, 4) };
+            row.Children.Add(new TextBlock { Text = label, VerticalAlignment = VerticalAlignment.Center, Width = 44 });
+            var b = new ComboBox { Width = 140 };
+            foreach (var t in Config.AnimationTitles) b.Items.Add(new ComboBoxItem { Content = t });
+            b.Tag = loop;
+            b.SelectionChanged += delegate
+            {
+                if (loading || b.SelectedIndex < 0) return;
+                app.ChooseAnimation(Config.AnimationKeys[b.SelectedIndex], loop);
+            };
+            row.Children.Add(b);
+            sp.Children.Add(row);
+            return b;
+        }
+
         static TextBlock Header(string t) { return new TextBlock { Text = t, FontWeight = FontWeights.Bold, Margin = new Thickness(0, 6, 0, 0) }; }
         static Button Btn(string t, RoutedEventHandler h)
         {
@@ -1997,6 +2310,15 @@ namespace GPTBootAnimation
             loading = true;
             var c = app.Config;
             introBox.IsChecked = c.PlayIntro; loopBox.IsChecked = c.LoopBackground; staticBox.IsChecked = c.StaticBackground;
+            foreach (var b in new[] { introAnimBox, loopAnimBox })
+                for (int i = 0; i < Config.AnimationKeys.Length; i++)
+                {
+                    bool ok = Config.Available(Config.AnimationKeys[i], (bool)b.Tag);
+                    var ci = (ComboBoxItem)b.Items[i];
+                    ci.IsEnabled = ok; ci.Content = Config.AnimationTitles[i] + (ok ? "" : "（没有素材）");
+                }
+            introAnimBox.SelectedIndex = Array.IndexOf(Config.AnimationKeys, c.EffectiveAnimation);
+            loopAnimBox.SelectedIndex = Array.IndexOf(Config.AnimationKeys, c.EffectiveLoopAnimation);
             alphaSlider.Value = c.ResidualAlpha; volSlider.Value = c.IntroVolume;
             if (gpuBox != null) gpuBox.SelectedIndex = GpuPref.Current();
             alphaVal.Text = Math.Round(c.ResidualAlpha * 100) + "%"; volVal.Text = Math.Round(c.IntroVolume * 100) + "%";
@@ -2023,7 +2345,8 @@ namespace GPTBootAnimation
         public Config Config;
         Playback show;
         WF.NotifyIcon tray;
-        WF.ToolStripMenuItem introItem, loopItem, staticItem, loopNowItem, pauseItem, gpuItem;
+        WF.ToolStripMenuItem introItem, loopItem, staticItem, loopNowItem, pauseItem, gpuItem, introToggle, loopToggle;
+        readonly List<WF.ToolStripMenuItem> animItems = new List<WF.ToolStripMenuItem>();
         WF.ToolStripLabel alphaLabel, volLabel;
         WF.TrackBar alphaBar, volBar;
         SettingsWindow settings;
@@ -2118,7 +2441,7 @@ namespace GPTBootAnimation
             if (testMode) return;
             Config = Config.Load();
             Log.W("检测到 ChatGPT 启动 pid=" + t.Pid + "，开屏=" + Config.PlayIntro + " 循环背景=" + Config.LoopBackground);
-            if (!Config.PlayIntro && !Config.LoopBackground) return;
+            if (!Config.PlayIntro && !Show.KeepsBackground(Config)) return; // 只开了静态背景也算要背景
             Start(t, Config.PlayIntro);
         }
 
@@ -2165,7 +2488,7 @@ namespace GPTBootAnimation
         {
             change(Config);
             Config.Save();
-            if (show != null) show.Apply(Config);
+            if (show != null) { show.Apply(Config); show.SwitchLoop(Config.IsSwordLoop); } // 换循环样式：正在放就马上叠化过去
             if (from != settings && settings != null) settings.Refresh();
             if (from != tray) RefreshMenu();
         }
@@ -2234,10 +2557,9 @@ namespace GPTBootAnimation
             tray = new WF.NotifyIcon { Icon = SD.Icon.ExtractAssociatedIcon(WF.Application.ExecutablePath), Text = "GPT 开机动画", Visible = true };
             var m = new WF.ContextMenuStrip();
             m.Items.Add(new WF.ToolStripLabel("打开 ChatGPT 时") { Enabled = false });
-            introItem = new WF.ToolStripMenuItem("播放开屏动画");
-            introItem.Click += delegate { Update(delegate (Config c) { c.PlayIntro = !c.PlayIntro; }, null); };
-            loopItem = new WF.ToolStripMenuItem("保留循环背景");
-            loopItem.Click += delegate { Update(delegate (Config c) { c.LoopBackground = !c.LoopBackground; }, null); };
+            // 开屏、循环各一个右侧子菜单：第一项是开关，下面选用哪套动画（开屏换了下次打开生效，循环换了马上叠化）
+            introItem = ChoiceItem("播放开屏动画", false, out introToggle, delegate { Update(delegate (Config c) { c.PlayIntro = !c.PlayIntro; }, null); });
+            loopItem = ChoiceItem("保留循环背景", true, out loopToggle, delegate { Update(delegate (Config c) { c.LoopBackground = !c.LoopBackground; }, null); });
             staticItem = new WF.ToolStripMenuItem("背景停在开屏最后一帧");
             staticItem.Click += delegate { Update(delegate (Config c) { c.StaticBackground = !c.StaticBackground; }, null); };
             m.Items.Add(introItem); m.Items.Add(loopItem); m.Items.Add(staticItem);
@@ -2295,6 +2617,32 @@ namespace GPTBootAnimation
             RefreshMenu();
         }
 
+        WF.ToolStripMenuItem ChoiceItem(string title, bool loop, out WF.ToolStripMenuItem toggle, EventHandler onToggle)
+        {
+            var parent = new WF.ToolStripMenuItem(title);
+            toggle = new WF.ToolStripMenuItem(title);
+            toggle.Click += onToggle;
+            parent.DropDownItems.Add(toggle);
+            parent.DropDownItems.Add(new WF.ToolStripSeparator());
+            for (int i = 0; i < Config.AnimationKeys.Length; i++)
+            {
+                string key = Config.AnimationKeys[i];
+                var it = new WF.ToolStripMenuItem(Config.AnimationTitles[i]) { Tag = (loop ? "loop:" : "intro:") + key };
+                it.Click += delegate { ChooseAnimation(key, loop); };
+                parent.DropDownItems.Add(it); animItems.Add(it);
+            }
+            return parent;
+        }
+
+        /// 选动画：开屏的只存起来（下次打开 ChatGPT 用）；循环的存起来并且正在放就马上叠化过去
+        public void ChooseAnimation(string key, bool loop)
+        {
+            Update(delegate (Config c) { if (loop) c.LoopAnimation = key; else c.Animation = key; }, null);
+            Log.W((loop ? "循环背景" : "开屏动画") + "选了 " + key);
+        }
+
+        static string Short(string k) { var t = Config.AnimationTitle(k); return t.Length > 2 ? t.Substring(2) : t; }
+
         static WF.TrackBar MakeBar(int max)
         {
             return new WF.TrackBar { Minimum = 0, Maximum = max, TickStyle = WF.TickStyle.None, Width = 200, AutoSize = false, Height = 28, SmallChange = 1, LargeChange = 5 };
@@ -2304,8 +2652,19 @@ namespace GPTBootAnimation
         {
             if (tray == null) return;
             menuLoading = true;
-            introItem.Checked = Config.PlayIntro;
-            loopItem.Checked = Config.LoopBackground;
+            introItem.Text = "播放开屏动画：" + Short(Config.EffectiveAnimation);
+            loopItem.Text = "保留循环背景：" + Short(Config.EffectiveLoopAnimation);
+            introItem.Checked = introToggle.Checked = Config.PlayIntro;
+            loopItem.Checked = loopToggle.Checked = Config.LoopBackground;
+            foreach (var it in animItems)
+            {
+                string r = (string)it.Tag;
+                // 素材在不在每次打开菜单重算（运行中补回或移走素材也对得上）
+                string k = r.Substring(r.IndexOf(':') + 1); bool lp = r.StartsWith("loop:");
+                it.Enabled = Config.Available(k, lp);
+                it.Text = Config.AnimationTitle(k) + (it.Enabled ? "" : "（没有素材）");
+                it.Checked = r == "intro:" + Config.EffectiveAnimation || r == "loop:" + Config.EffectiveLoopAnimation;
+            }
             staticItem.Checked = Config.StaticBackground;
             bool playing = show != null && show.Playing;
             loopNowItem.Text = !playing ? "开启循环背景" : show.InIntro ? "关掉开屏动画" : "关掉循环背景";
@@ -2350,6 +2709,12 @@ namespace GPTBootAnimation
             string shotDir = Arg("--shot-dir");
             string shots = Arg("--shot-at");
             string skip = Arg("--test-skip");
+            // --anim sword：这次测试用拔剑那套（只改内存里的设置）；--switch-loop-at 秒数：到点换循环样式（测叠化），可以逗号隔开换几次
+            string anim = Arg("--anim");
+            if (anim != null) { Config.Animation = anim; Config.LoopAnimation = anim; }
+            var switches = new List<double>();
+            string sw = Arg("--switch-loop-at");
+            if (sw != null) foreach (var x in sw.Split(',')) switches.Add(double.Parse(x, CultureInfo.InvariantCulture));
             var startAt = DateTime.Now;
             var timer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(100) };
             bool started = false, skipped = false;
@@ -2366,6 +2731,14 @@ namespace GPTBootAnimation
                 }
                 double el = (DateTime.Now - showStart).TotalSeconds;
                 if (skip != null && !skipped && el >= double.Parse(skip, CultureInfo.InvariantCulture) && show != null) { skipped = true; show.SkipIntro(); }
+                if (switches.Count > 0 && el >= switches[0])
+                {
+                    switches.RemoveAt(0);
+                    string next = Config.LoopAnimation == "sword" ? "tarot" : "sword";
+                    Log.W("测试：切到 " + next);
+                    Config.LoopAnimation = next;
+                    if (show != null) show.SwitchLoop(Config.IsSwordLoop);
+                }
                 for (int i = pending.Count - 1; i >= 0; i--)
                     if (el >= pending[i] && show != null && shotDir != null)
                     {

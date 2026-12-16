@@ -50,4 +50,4 @@ Uninstall: click Uninstall AI Boot Animations… (「卸载 AI 开机动画…�
 
 - The all-in-one idea came from the Windows combined edition (PR #11 by q438241zy).
 - Window-tracking power optimization on macOS is from PR #10 (by yechu12138-sudo), and playback optimization is from PR #12 (by Zbcc0826).
-- The application is released under GNU GPL v3. For animation asset licenses, see each subproject's `assets/LICENSE.md` (CC BY-NC-ND 4.0, personal use only, no re-uploading).
+- The application is released under GNU GPL v3. For animation asset licenses, see each subproject's `assets/LICENSE.md` (CC BY-NC-ND 4.0, unmodified sharing with attribution allowed, no commercial use, no redistribution of modified versions).

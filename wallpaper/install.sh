@@ -61,7 +61,7 @@ for bundle in "$new_app" "$new_saver"; do
 done
 bin="$new_app/Contents/MacOS/AIWallpaper"
 [[ -x "$bin" && -x "$new_saver/Contents/MacOS/AIWallpaperSaver" ]] || fail "暂存包缺少可执行文件"
-for name in claude gpt gemini deepseek; do
+for name in claude gpt gptsword gemini deepseek; do
   for ext in mp4 png; do [[ -s "$new_app/Contents/Resources/$name.$ext" ]] || fail "缺少 $name.$ext"; done
 done
 [[ -s "$new_saver/Contents/Resources/loop.mp4" ]] || fail "屏保缺少视频"

@@ -85,6 +85,49 @@ foreach ($k in $releases.Keys) {
     Write-Warning "没给 $k 补开屏最后一帧：$($_.Exception.Message)。先接着装；「背景停在开屏最后一帧」会退回放循环"
   } finally { Remove-Item $tmp -Recurse -Force -ErrorAction SilentlyContinue }
 }
+# GPT 的第二套「龙娘拔剑」：缺哪个补哪个（用户自己放的文件不动）。取不到不挡安装，程序会退回塔罗
+$swordRel = @{ tag = 'gpt-v1.5.0'; zip = 'GPTBootAnimation-Windows.zip' }
+$swordFiles = @('intro_sword.mp4', 'loop_sword.mp4', 'loop_sword-x2.mp4', 'intro_sword-last.png')
+$gptDir = Join-Path $root 'assets\gpt'
+$swordMissing = @($swordFiles | Where-Object { -not (Test-Path -LiteralPath (Join-Path $gptDir $_) -PathType Leaf) })
+if ($swordMissing.Count -gt 0) {
+  $tmp = Join-Path $env:TEMP ('aiba-' + [guid]::NewGuid().ToString('N'))
+  try {
+    New-Item -ItemType Directory -Force -Path $tmp, $gptDir | Out-Null
+    Write-Host "下载 GPT「龙娘拔剑」素材（原作者 Release $($swordRel.tag)）…"
+    [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
+    $ProgressPreference = 'SilentlyContinue'
+    Invoke-WebRequest -UseBasicParsing -Uri "https://github.com/wynneceles/ai-boot-animations/releases/download/$($swordRel.tag)/$($swordRel.zip)" -OutFile "$tmp\pkg.zip"
+    Expand-Archive -LiteralPath "$tmp\pkg.zip" -DestinationPath "$tmp\x" -Force
+    $assets = Get-ChildItem -LiteralPath "$tmp\x" -Recurse -Directory -Filter assets | Select-Object -First 1
+    if (-not $assets) { throw "包里没有 assets 目录" }
+    foreach ($f in $swordFiles) { if (-not (Test-Path -LiteralPath (Join-Path $assets.FullName $f) -PathType Leaf)) { throw "包里缺 $f" } }
+    # 尾图和连放两遍版是从对应视频做出来的：本地视频跟包里一样（或者本来就缺、这次一起补）才补，
+    # 用户换过自己的 intro_sword / loop_sword 就不补，免得官方的图 / 连放版盖过自己的视频
+    $from = @{ 'intro_sword-last.png' = 'intro_sword.mp4'; 'loop_sword-x2.mp4' = 'loop_sword.mp4' }
+    $copy = @()
+    foreach ($f in @('intro_sword.mp4', 'loop_sword.mp4')) { if ($swordMissing -contains $f) { $copy += $f } }
+    foreach ($f in @('intro_sword-last.png', 'loop_sword-x2.mp4')) {
+      if (-not ($swordMissing -contains $f)) { continue }
+      $v = $from[$f]
+      if ($copy -contains $v -or (Get-FileHash -LiteralPath (Join-Path $gptDir $v) -Algorithm SHA256).Hash -eq (Get-FileHash -LiteralPath (Join-Path $assets.FullName $v) -Algorithm SHA256).Hash) { $copy += $f }
+      else { Write-Warning "本地的 $v 换过，不补 $f" }
+    }
+    # 先复制成临时名、核对大小再改成正式名：中途失败不会留下下次被当成完整的半截文件。视频先放，派生文件后放（程序按修改时间判断是否过期）
+    foreach ($f in $copy) {
+      $src = Join-Path $assets.FullName $f
+      $part = Join-Path $gptDir ($f + '.' + [guid]::NewGuid().ToString('N') + '.part')
+      try {
+        Copy-Item -LiteralPath $src -Destination $part -Force
+        if ((Get-Item -LiteralPath $part).Length -ne (Get-Item -LiteralPath $src).Length) { throw "复制 $f 不完整" }
+        if ($f -like '*-last.png' -or $f -like '*-x2.mp4') { (Get-Item -LiteralPath $part).LastWriteTimeUtc = [DateTime]::UtcNow.AddMinutes(1) }
+        Move-Item -LiteralPath $part -Destination (Join-Path $gptDir $f) -Force
+      } finally { Remove-Item -LiteralPath $part -Force -ErrorAction SilentlyContinue }
+    }
+  } catch {
+    Write-Warning "没取到 GPT「龙娘拔剑」素材：$($_.Exception.Message)。先接着装，选拔剑时会退回塔罗"
+  } finally { Remove-Item -LiteralPath $tmp -Recurse -Force -ErrorAction SilentlyContinue }
+}
 foreach ($k in $releases.Keys) {
   foreach ($f in @('intro.mp4', 'loop.mp4')) {
     if (-not (Test-Path (Join-Path $root "assets\$k\$f"))) { throw "缺少素材 assets\$k\$f" }

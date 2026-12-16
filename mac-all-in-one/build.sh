@@ -26,6 +26,8 @@ for k d in ${(kv)SRC}; do
   mkdir -p "$APP/Contents/Resources/$k"
   cp "$d/assets/intro.mp4" "$d/assets/loop.mp4" "$APP/Contents/Resources/$k/"
 done
+# GPT 的番外「龙娘拔剑」：菜单里可切换
+cp ../codex/assets/intro_sword.mp4 ../codex/assets/loop_sword.mp4 "$APP/Contents/Resources/gpt/"
 cat > "$APP/Contents/Info.plist" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">

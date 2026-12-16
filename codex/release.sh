@@ -19,15 +19,18 @@ rm -f build/GPTBootAnimation-Windows.zip; mkdir -p "$WOUT/assets"
 cp -R windows/src windows/build.ps1 windows/install.ps1 windows/uninstall.ps1 "$WOUT/"
 cp windows/assets/LibreBodoni-Italic.ttf windows/assets/LibreBodoni-OFL.txt "$WOUT/assets/"
 cp ../LICENSE "$WOUT/"; cp assets/LICENSE.md "$WOUT/ASSETS-LICENSE.md"
-ffmpeg -v error -y -i assets/intro.mp4 -c:v libx264 -preset slow -crf 20 -pix_fmt yuv420p -movflags +faststart -c:a aac -b:a 160k "$WOUT/assets/intro.mp4"
-# 开屏最后一帧存成图片，给「背景停在开屏最后一帧」（静态背景）用；从转好的 H.264 版抽，和 Windows 上播出来的一致（要比 intro.mp4 后生成，程序按修改时间判断图片是否过期）
-# 按视频轨自己的长度定位到最后 1 秒（音轨比画面长也不会抽空），只看视频轨；-update 1 让图片一直被覆盖，留下的就是最后一帧
-VDUR=$(ffprobe -v error -select_streams v:0 -show_entries stream=duration -of csv=p=0 "$WOUT/assets/intro.mp4")
-ffmpeg -v error -y -ss "$(awk -v d="$VDUR" 'BEGIN { print (d > 1 ? d - 1 : 0) }')" -i "$WOUT/assets/intro.mp4" -map 0:v:0 -update 1 "$WOUT/assets/intro-last.png"
-[[ -s "$WOUT/assets/intro-last.png" ]] || { echo "抽开屏最后一帧失败"; exit 1; }
-ffmpeg -v error -y -i assets/loop.mp4 -c:v libx264 -preset slow -crf 20 -pix_fmt yuv420p -movflags +faststart -an "$WOUT/assets/loop.mp4"
-# 循环段连放两遍编成一个文件：Windows 版靠两半画面相同做「重叠交接」，接缝不闪（要比 loop.mp4 后生成，程序按修改时间判断用哪个）
-ffmpeg -v error -y -stream_loop 1 -i assets/loop.mp4 -c:v libx264 -preset slow -crf 20 -pix_fmt yuv420p -movflags +faststart -an "$WOUT/assets/loop-x2.mp4"
+# 两套动画：塔罗（intro / loop）和拔剑（intro_sword / loop_sword），文件名后缀一样处理
+for SUF in "" _sword; do
+  ffmpeg -v error -y -i "assets/intro$SUF.mp4" -c:v libx264 -preset slow -crf 20 -pix_fmt yuv420p -movflags +faststart -c:a aac -b:a 160k "$WOUT/assets/intro$SUF.mp4"
+  # 开屏最后一帧存成图片，给「背景停在开屏最后一帧」（静态背景）用；从转好的 H.264 版抽，和 Windows 上播出来的一致（要比 intro.mp4 后生成，程序按修改时间判断图片是否过期）
+  # 按视频轨自己的长度定位到最后 1 秒（音轨比画面长也不会抽空），只看视频轨；-update 1 让图片一直被覆盖，留下的就是最后一帧
+  VDUR=$(ffprobe -v error -select_streams v:0 -show_entries stream=duration -of csv=p=0 "$WOUT/assets/intro$SUF.mp4")
+  ffmpeg -v error -y -ss "$(awk -v d="$VDUR" 'BEGIN { print (d > 1 ? d - 1 : 0) }')" -i "$WOUT/assets/intro$SUF.mp4" -map 0:v:0 -update 1 "$WOUT/assets/intro$SUF-last.png"
+  [[ -s "$WOUT/assets/intro$SUF-last.png" ]] || { echo "抽开屏最后一帧失败（intro$SUF）"; exit 1; }
+  ffmpeg -v error -y -i "assets/loop$SUF.mp4" -c:v libx264 -preset slow -crf 20 -pix_fmt yuv420p -movflags +faststart -an "$WOUT/assets/loop$SUF.mp4"
+  # 循环段连放两遍编成一个文件：Windows 版靠两半画面相同做「重叠交接」，接缝不闪（要比 loop.mp4 后生成，程序按修改时间判断用哪个）
+  ffmpeg -v error -y -stream_loop 1 -i "assets/loop$SUF.mp4" -c:v libx264 -preset slow -crf 20 -pix_fmt yuv420p -movflags +faststart -an "$WOUT/assets/loop$SUF-x2.mp4"
+done
 ditto -c -k --norsrc --noextattr --keepParent "$WOUT" build/GPTBootAnimation-Windows.zip
 echo "压缩包：build/GPTBootAnimation-Windows.zip（$(du -h build/GPTBootAnimation-Windows.zip | cut -f1)）"
 

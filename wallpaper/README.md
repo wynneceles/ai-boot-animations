@@ -81,7 +81,7 @@ zsh "$HOME/Library/Application Support/AI Wallpaper/uninstall.sh"
 - **每个人的 Windows 差别太大。** Win10 和 Win11、不同更新版本、多显示器、屏幕缩放、显卡驱动，还有各种桌面整理和美化软件，都会影响桌面这一层。在一台电脑上测好了，换一台可能就黑屏、盖住桌面图标，或者关掉之后原来的壁纸回不来。
 - **改坏了伤的是你的电脑。** 本应用会直接改系统壁纸设置，Mac 版光「安装 → 卸载后完整恢复」就在真机上反复测了好几轮。Windows 版没法保证在每台电脑上都稳定、能干净卸载，宁可不发。
 
-Windows 上已经有成熟的动态壁纸软件，把下面的循环视频导进去就能用。四段视频可以直接下载，**仅限个人在自己电脑上设为壁纸**：
+Windows 上已经有成熟的动态壁纸软件，把下面的循环视频导进去就能用。四段视频可以直接下载，在自己电脑上设为壁纸：
 
 | 动画 | 下载 |
 |---|---|
@@ -90,10 +90,10 @@ Windows 上已经有成熟的动态壁纸软件，把下面的循环视频导进
 | Gemini | [loop.mp4](https://github.com/wynneceles/ai-boot-animations/raw/main/antigravity/assets/loop.mp4) |
 | DeepSeek | [loop.mp4](https://github.com/wynneceles/ai-boot-animations/raw/main/deepseek/assets/loop.mp4) |
 
-- **Wallpaper Engine**：打开「壁纸编辑器 → 创建壁纸」，选下载的 `loop.mp4`，在本地使用即可，**不要点发布到创意工坊**
+- **Wallpaper Engine**：打开「壁纸编辑器 → 创建壁纸」，选下载的 `loop.mp4`，在本地使用即可；如需发布到创意工坊，请按下方授权说明署名并保持原样
 - **Lively Wallpaper**（免费，微软商店可装）：点「＋」添加壁纸，选下载的 `loop.mp4`
 
-> ⚠️ **视频版权归作者所有，仅限个人自用。禁止上传到 Wallpaper Engine 创意工坊、Steam 或任何其他平台，禁止二次分发，一经发现将从严处理。**
+> ⚠️ **视频按 [CC BY-NC-ND 4.0](https://creativecommons.org/licenses/by-nc-nd/4.0/deed.zh-hans) 授权：可以原样转发，须注明作者 wynneceles 并附上[本仓库链接](https://github.com/wynneceles/ai-boot-animations)。不可商用，不可修改后再发布（包括补帧、调色、重剪、换音轨等），上传至创意工坊等平台同样适用。**
 
 ## 授权
 

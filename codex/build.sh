@@ -29,6 +29,10 @@ else
   cp "$INTRO" "$APP/Contents/Resources/intro.mp4"
 fi
 cp "$LOOP" "$APP/Contents/Resources/loop.mp4"
+# 番外「龙娘拔剑」：用仓库自带动画时一起打包，菜单里可切换；换了自己的动画就不带
+if [[ -z "${1:-}" && -f assets/intro_sword.mp4 && -f assets/loop_sword.mp4 ]]; then
+  cp assets/intro_sword.mp4 assets/loop_sword.mp4 "$APP/Contents/Resources/"
+fi
 cat > "$APP/Contents/Info.plist" <<'PLIST'
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
@@ -37,7 +41,7 @@ cat > "$APP/Contents/Info.plist" <<'PLIST'
   <key>CFBundleName</key><string>GPT 开机动画</string>
   <key>CFBundleExecutable</key><string>GPTBootAnimation</string>
   <key>CFBundlePackageType</key><string>APPL</string>
-  <key>CFBundleShortVersionString</key><string>1.3.0</string>
+  <key>CFBundleShortVersionString</key><string>1.5.0</string>
   <key>LSMinimumSystemVersion</key><string>13.0</string>
   <key>LSUIElement</key><true/>
 </dict></plist>

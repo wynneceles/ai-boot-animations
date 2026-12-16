@@ -7,7 +7,7 @@
 - Gemini：`../antigravity/assets/loop.mp4` — 授权见 [../antigravity/assets/LICENSE.md](../antigravity/assets/LICENSE.md)
 - DeepSeek：`../deepseek/assets/loop.mp4` — 授权见 [../deepseek/assets/LICENSE.md](../deepseek/assets/LICENSE.md)
 
-以上视频及由其生成的首帧图片均严格按各自原授权文件执行（包括不得商用、不得修改后再发布或二次上传、以及原文件中写明的角色服饰等额外权利保留条款）。
+以上视频及由其生成的首帧图片均严格按各自原授权文件执行（包括可以注明出处原样转发、不得商用、不得修改后再发布，以及原文件中写明的角色服饰等额外权利保留条款）。
 
 署名与来源见 [../CREDITS.md](../CREDITS.md)。
 
@@ -20,4 +20,4 @@ This subproject (`wallpaper/`) does **not** include its own video files. At buil
 - Gemini: `../antigravity/assets/loop.mp4` — see [../antigravity/assets/LICENSE.md](../antigravity/assets/LICENSE.md)
 - DeepSeek: `../deepseek/assets/loop.mp4` — see [../deepseek/assets/LICENSE.md](../deepseek/assets/LICENSE.md)
 
-All bundled videos and the first-frame PNGs extracted from them remain governed by their respective original licenses (including restrictions on commercial use, derivative redistribution / re-uploading, and any reserved design rights stated in each license file).
+All bundled videos and the first-frame PNGs extracted from them remain governed by their respective original licenses (unmodified sharing with attribution is allowed; commercial use and redistribution of modified versions are not), including any reserved design rights stated in each license file.

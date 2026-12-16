@@ -1,0 +1,80 @@
+# README 的版本号、总下载量徽章：外链 shields 图要经 GitHub 图片代理，代理 4 秒拉不到就显示裂图。
+# 这里定时算好数字、把徽章 SVG 画好存进 badges 分支，README 引用仓库自家地址，看页面时不再依赖外站。
+name: badges
+on:
+  schedule:
+    - cron: '17 */6 * * *'
+  release:
+    types: [published, edited, deleted]
+  workflow_dispatch:
+permissions:
+  contents: write
+concurrency:
+  group: badges
+  cancel-in-progress: false
+jobs:
+  update:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    env:
+      GH_TOKEN: ${{ github.token }}
+      REPO: ${{ github.repository }}
+    steps:
+      - name: 算版本号和总下载量
+        run: |
+          set -euo pipefail
+          mkdir -p out
+          tag=$(gh api "repos/$REPO/releases/latest" -q .tag_name)
+          total=$(gh api --paginate "repos/$REPO/releases?per_page=100" -q '.[].assets[].download_count' | awk '{s+=$1} END {print s+0}')
+          python3 - "$tag" "$total" <<'EOF'
+          import sys, urllib.parse, urllib.request, time
+          tag, total = sys.argv[1], int(sys.argv[2])
+          def metric(n):
+              for limit, suffix in ((1e9, 'G'), (1e6, 'M'), (1e3, 'k')):
+                  if n >= limit:
+                      v = n / limit
+                      s = f'{v:.1f}' if v < 100 else f'{v:.0f}'
+                      return s.rstrip('0').rstrip('.') + suffix
+              return str(n)
+          def part(t):
+              return urllib.parse.quote(t.replace('-', '--').replace('_', '__'), safe='')
+          badges = {'release.svg': ('release', tag, 'blue'),
+                    'downloads.svg': ('downloads', metric(total), 'blueviolet')}
+          for name, (label, msg, color) in badges.items():
+              url = f'https://img.shields.io/badge/{part(label)}-{part(msg)}-{color}'
+              for i in range(5):
+                  try:
+                      req = urllib.request.Request(url, headers={'User-Agent': 'ai-boot-animations-badges'})
+                      svg = urllib.request.urlopen(req, timeout=30).read()
+                      if svg.startswith(b'<svg'):
+                          break
+                  except Exception as e:
+                      print('retry', url, e)
+                  time.sleep(5)
+              else:
+                  sys.exit(f'fetch failed: {url}')
+              with open(f'out/{name}', 'wb') as f:
+                  f.write(svg)
+              print(name, msg)
+          open('msg.txt', 'w').write(f'{tag}, {metric(total)} downloads')
+          EOF
+      - name: 写进 badges 分支（只追加提交，不强推）
+        run: |
+          set -euo pipefail
+          git init -q work && cd work
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git remote add origin "https://x-access-token:${GH_TOKEN}@github.com/${REPO}.git"
+          if git fetch -q --depth 1 origin badges; then
+            git checkout -q -b badges FETCH_HEAD
+          else
+            git checkout -q --orphan badges
+          fi
+          cp ../out/*.svg .
+          git add release.svg downloads.svg
+          if git diff --cached --quiet; then
+            echo '数字没变，不提交'
+            exit 0
+          fi
+          git commit -q -m "badges: $(cat ../msg.txt)"
+          git push -q origin badges

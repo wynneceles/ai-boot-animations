@@ -82,7 +82,7 @@ There is no Windows version yet, mainly because:
 - **Every Windows setup is different.** Windows 10 vs 11, different updates, multiple displays, display scaling, graphics drivers and desktop organizer or customization tools all affect that layer. Something that works on one PC can show a black screen, cover the desktop icons, or fail to bring back the original wallpaper on another.
 - **If it goes wrong, it is your computer that suffers.** This app edits system wallpaper settings directly, and the Mac version went through several rounds of real-machine testing just for "install → uninstall and fully restore". We cannot guarantee a Windows version would be stable and uninstall cleanly on every PC, so we would rather not ship one.
 
-Windows already has mature live wallpaper apps that can play the loop videos below. You can download the four videos directly, **for personal use as a wallpaper on your own computer only**:
+Windows already has mature live wallpaper apps that can play the loop videos below. You can download the four videos directly, to use as a wallpaper on your own computer:
 
 | Animation | Download |
 |---|---|
@@ -91,10 +91,10 @@ Windows already has mature live wallpaper apps that can play the loop videos bel
 | Gemini | [loop.mp4](https://github.com/wynneceles/ai-boot-animations/raw/main/antigravity/assets/loop.mp4) |
 | DeepSeek | [loop.mp4](https://github.com/wynneceles/ai-boot-animations/raw/main/deepseek/assets/loop.mp4) |
 
-- **Wallpaper Engine**: open "Wallpaper Editor → Create Wallpaper", pick the downloaded `loop.mp4` and use it locally. **Do not publish it to the Workshop.**
+- **Wallpaper Engine**: open "Wallpaper Editor → Create Wallpaper", pick the downloaded `loop.mp4` and use it locally. If you publish it to the Workshop, please follow the license terms below.
 - **Lively Wallpaper** (free, available in the Microsoft Store): click "+" to add a wallpaper and pick the downloaded `loop.mp4`.
 
-> ⚠️ **The videos are copyrighted by the author and for personal use only. Uploading them to the Wallpaper Engine Workshop, Steam or any other platform, or redistributing them in any form, is strictly prohibited. Violations will be dealt with severely.**
+> ⚠️ **The videos are licensed under [CC BY-NC-ND 4.0](https://creativecommons.org/licenses/by-nc-nd/4.0/): you may share them unmodified, crediting wynneceles and linking to [this repository](https://github.com/wynneceles/ai-boot-animations). No commercial use, and no redistribution of modified versions (including frame-interpolated, recolored, re-edited, or re-scored ones). The same terms apply to uploads to the Workshop or any other platform.**
 
 ## License
 

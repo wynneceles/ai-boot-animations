@@ -1,8 +1,14 @@
+<div align="center">
+
 # AI Boot Animations
 
 [中文](README.md) | English
 
-[![License: GPL-3.0](https://img.shields.io/github/license/wynneceles/ai-boot-animations?color=blue)](LICENSE) [![Release](https://img.shields.io/github/v/release/wynneceles/ai-boot-animations?label=release)](https://github.com/wynneceles/ai-boot-animations/releases/latest) ![macOS 13+](https://img.shields.io/badge/macOS-13%2B-black?logo=apple) ![Windows 10/11](https://img.shields.io/badge/Windows-10%20%2F%2011-0078D4) ![Linux X11 / Wayland (beta)](https://img.shields.io/badge/Linux-X11%20%2F%20Wayland%20%C2%B7%20beta-FCC624?logo=linux&logoColor=white) [![Stars](https://img.shields.io/github/stars/wynneceles/ai-boot-animations?style=flat&color=yellow&logo=data:image/svg%2Bxml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCAyNCAyNCI+PHBhdGggZD0iTTEyIDIuOGwyLjcgNS42IDYuMS45LTQuNCA0LjMgMSA2LjFMMTIgMTYuOGwtNS40IDIuOSAxLTYuMS00LjQtNC4zIDYuMS0uOXoiIGZpbGw9Im5vbmUiIHN0cm9rZT0id2hpdGUiIHN0cm9rZS13aWR0aD0iMiIgc3Ryb2tlLWxpbmVqb2luPSJyb3VuZCIvPjwvc3ZnPg==)](https://github.com/wynneceles/ai-boot-animations/stargazers)
+[![Code license: GPL-3.0](https://img.shields.io/badge/code-GPL--3.0-blue)](LICENSE) [![Animation assets: CC BY-NC-ND 4.0, no modified redistribution](https://img.shields.io/badge/animations-CC%20BY--NC--ND%204.0-red)](#rules)
+
+[![Release](https://raw.githubusercontent.com/wynneceles/ai-boot-animations/badges/release.svg)](https://github.com/wynneceles/ai-boot-animations/releases/latest) ![macOS 13+](https://img.shields.io/badge/macOS-13%2B-black?logo=apple) ![Windows 10/11](https://img.shields.io/badge/Windows-10%20%2F%2011-0078D4) ![Linux X11 / Wayland (beta)](https://img.shields.io/badge/Linux-X11%20%2F%20Wayland%20%C2%B7%20beta-FCC624?logo=linux&logoColor=white) [![Stars](https://img.shields.io/github/stars/wynneceles/ai-boot-animations?style=flat&color=yellow&logo=data:image/svg%2Bxml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCAyNCAyNCI+PHBhdGggZD0iTTEyIDIuOGwyLjcgNS42IDYuMS45LTQuNCA0LjMgMSA2LjFMMTIgMTYuOGwtNS40IDIuOSAxLTYuMS00LjQtNC4zIDYuMS0uOXoiIGZpbGw9Im5vbmUiIHN0cm9rZT0id2hpdGUiIHN0cm9rZS13aWR0aD0iMiIgc3Ryb2tlLWxpbmVqb2luPSJyb3VuZCIvPjwvc3ZnPg==)](https://github.com/wynneceles/ai-boot-animations/stargazers) [![Downloads](https://raw.githubusercontent.com/wynneceles/ai-boot-animations/badges/downloads.svg)](https://github.com/wynneceles/ai-boot-animations/releases)
+
+</div>
 
 <p align="center">
   <a href="#install-mac"><img src="docs/buttons/mac.en.svg" alt="Install on macOS" height="40"></a>
@@ -13,6 +19,21 @@
 </p>
 
 Add boot animations to AI desktop apps on macOS, Windows, and Linux (Linux currently has the Gemini edition only): whenever you open an app, an intro animation plays over its window, then fades out to reveal the real UI underneath, leaving a translucent animated background. Each animation is a standalone lightweight helper that **never modifies the app itself** and can be uninstalled in one click at any time.
+
+<a id="rules"></a>
+## Usage & License
+
+> [!NOTE]
+> Code and animation assets are licensed separately: **you may freely modify the code, while the videos and audio may only be shared unmodified (no redistribution of modified versions).**
+
+- **Animation assets** (videos, audio, preview images): [CC BY-NC-ND 4.0](https://creativecommons.org/licenses/by-nc-nd/4.0/)
+  - ✅ Personal download and use, and unmodified sharing with attribution
+  - ❌ No commercial use (sales, paid distribution, commercial promotion, etc.)
+  - ❌ No redistribution of modified versions (including frame-interpolated, recolored, re-edited, or re-scored ones); please contact the author for permission before publishing derivatives
+- **Code**: [GPL-3.0](LICENSE), free to use and modify; distributed modifications must remain open-source under the same license with attribution
+- **Characters and costumes**: additional rights apply, see `assets/LICENSE.md` in each folder
+
+## Animations
 
 | App | Animation | Install |
 |---|---|---|
@@ -182,7 +203,7 @@ Once installed, a small star ✨ stays in the menu bar (or the bottom-right syst
 - **Freeze background on the last intro frame (「背景停在开屏最后一帧」)**: after the intro, the background freezes into a still image instead of playing the loop video, saving power (off by default)
 - **Intro volume (「开屏音量」)**: scales proportionally with system volume, and automatically mutes when the system is muted
 - **Now, on the Claude window (「现在，在 Claude 窗口上」)**: immediately play the intro once / turn on loop background / turn off
-- **Rendering GPU (「渲染显卡」)** (Windows dual-GPU machines only): Let Windows decide (「让 Windows 决定」) / Power saving (iGPU) (「省电（核显）」) / High performance (dGPU) (「高性能（独显）」). Which is more power-efficient or smoother varies by machine; the helper restarts automatically after you select an option
+- **Rendering GPU (「渲染显卡」)** (Windows dual-GPU machines only): Let Windows decide (「让 Windows 决定」, default) / Power saving (iGPU) (「省电（核显）」) / High performance (dGPU) (「高性能（独显）」). Which is more power-efficient or smoother varies by machine; the helper restarts automatically after you select an option
 - **Settings window, config file, uninstall**
 
 <p align="center">
@@ -192,10 +213,5 @@ Once installed, a small star ✨ stays in the menu bar (or the bottom-right syst
 </p>
 
 For detailed instructions, config options, and uninstall steps, see [claude/README.en.md](claude/README.en.md).
-
-## License
-
-- Code: [GPL-3.0](LICENSE) — free to use and modify; if you distribute modified versions, you must open-source them under the same license and retain attribution
-- Animation assets: documented individually in each folder's `assets/LICENSE.md` (the Claude animation is licensed under CC BY-NC-ND 4.0: free to install and share, no commercial use, no modified redistribution)
 
 > Unofficial fan project, not affiliated with the developers of the respective AI apps. Claude is a trademark of Anthropic, ChatGPT and Codex are trademarks of OpenAI, Gemini and Antigravity are trademarks of Google, and DeepSeek is a trademark of its respective owner.
