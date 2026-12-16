@@ -376,6 +376,16 @@ jobs:
               if ($laps -lt 2) { throw "wv2 noscene: WPF loop not advancing (laps=$laps)" }
             }
           }
+      - name: 单独编一份干净的 WebView2 测试包程序
+        run: |
+          $env:Path = "C:\mingw64\bin;" + $env:Path
+          powershell -ExecutionPolicy Bypass -File codex\windows\build.ps1 -WebView2 -Out "$pwd\pkg-wv2"
+          if ($LASTEXITCODE -ne 0) { throw "package build failed" }
+          Remove-Item pkg-wv2\assets\*.mp4, pkg-wv2\assets\*.png -ErrorAction SilentlyContinue
+      - uses: actions/upload-artifact@v4
+        with:
+          name: gpt-webview2-test
+          path: pkg-wv2
       - name: 收集日志
         if: always()
         run: |
