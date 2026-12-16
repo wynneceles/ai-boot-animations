@@ -160,13 +160,25 @@ struct TargetWindow {
     var needsNormalLevel: Bool { coveredByOtherApp || ownDialogAbove || hasTiledNeighbor }
 }
 
+private let minimumMainWindowSize = CGSize(width: 300, height: 200)
+
+private func isMainWindowSized(_ bounds: CGRect) -> Bool {
+    bounds.width >= minimumMainWindowSize.width && bounds.height >= minimumMainWindowSize.height
+}
+
 /// 无间隙平铺的窗之间会出现系统分隔把手。判断相邻主窗的位置，
 /// 避免浮层层级随着把手出现和消失反复切换。
 private func sharesTiledEdge(_ first: CGRect, _ second: CGRect) -> Bool {
+    let edgeTolerance: CGFloat = 1  // 容许 1 点的窗口坐标取整误差
+    // 以较短的边为准，允许 Dock 造成两窗边长不同，同时排除只在角落附近相接的窗口。
+    let minimumSharedEdgeFraction: CGFloat = 0.7
+
     let xOverlap = min(first.maxX, second.maxX) - max(first.minX, second.minX)
     let yOverlap = min(first.maxY, second.maxY) - max(first.minY, second.minY)
-    let sideBySide = abs(xOverlap) <= 1 && yOverlap >= min(first.height, second.height) * 0.7
-    let stacked = abs(yOverlap) <= 1 && xOverlap >= min(first.width, second.width) * 0.7
+    let sideBySide = abs(xOverlap) <= edgeTolerance &&
+        yOverlap >= min(first.height, second.height) * minimumSharedEdgeFraction
+    let stacked = abs(yOverlap) <= edgeTolerance &&
+        xOverlap >= min(first.width, second.width) * minimumSharedEdgeFraction
     return sideBySide || stacked
 }
 
@@ -183,7 +195,7 @@ func findTargetWindow(pid: pid_t, overlayNumber: Int? = nil, ignoredNumbers: Set
               let b = w[kCGWindowBounds as String] as? [String: CGFloat] else { continue }
         if let a = w[kCGWindowAlpha as String] as? Double, a <= 0 { continue }
         let r = CGRect(x: b["X"] ?? 0, y: b["Y"] ?? 0, width: b["Width"] ?? 0, height: b["Height"] ?? 0)
-        if r.width < 300 || r.height < 200 { continue }
+        guard isMainWindowSized(r) else { continue }
         if num == preferred { best = (num, r); break }
         if exactTarget { continue }
         if best == nil || r.width * r.height > best!.1.width * best!.1.height { best = (num, r) }
@@ -213,7 +225,7 @@ func findTargetWindow(pid: pid_t, overlayNumber: Int? = nil, ignoredNumbers: Set
               let b = w[kCGWindowBounds as String] as? [String: CGFloat] else { continue }
         if let a = w[kCGWindowAlpha as String] as? Double, a <= 0 { continue }
         let bounds = CGRect(x: b["X"] ?? 0, y: b["Y"] ?? 0, width: b["Width"] ?? 0, height: b["Height"] ?? 0)
-        if !hasTiledNeighbor, owner != pid, bounds.width >= 300, bounds.height >= 200,
+        if !hasTiledNeighbor, owner != pid, isMainWindowSized(bounds),
            sharesTiledEdge(r, bounds),
            targetScreenFrame?.contains(CGPoint(x: bounds.midX, y: primary.frame.height - bounds.midY)) == true {
             hasTiledNeighbor = true
@@ -228,7 +240,7 @@ func findTargetWindow(pid: pid_t, overlayNumber: Int? = nil, ignoredNumbers: Set
             // 两样都不像、又大到能当主窗口 = 用户把同 App 的另一个主窗口提到了前面，改跟它，别把它当对话框
             let sheetLike = abs(bounds.midX - r.midX) <= 4 && bounds.minY >= r.minY - 2 && bounds.minY <= r.minY + 80
             let smallPanel = bounds.width <= r.width && bounds.height <= r.height && bounds.width * bounds.height <= r.width * r.height * 0.7
-            if !sheetLike && !smallPanel && dialogAlpha >= 0.98 && bounds.width >= 300 && bounds.height >= 200 && overlap.width >= 20 && overlap.height >= 20 {
+            if !sheetLike && !smallPanel && dialogAlpha >= 0.98 && isMainWindowSized(bounds) && overlap.width >= 20 && overlap.height >= 20 {
                 if frontMain == nil { frontMain = number }
                 continue
             }
