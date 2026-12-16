@@ -332,12 +332,13 @@ jobs:
           $wvFrame = [string]::Concat([char[]](0x5FAA,0x73AF,0x9996,0x5E27))
           $fell = [string]::Concat([char[]](0x6539,0x7528,0x539F,0x6765,0x7684)) + ' WPF'
           $beat = [string]::Concat([char[]](0x8FD0,0x884C,0x4E2D))
-          foreach ($case in @('ok', 'noscene')) {
+          foreach ($case in @('ok', 'sword', 'noscene')) {
             if ($case -eq 'noscene') { Remove-Item build-wv2\scene.dll -Force }
+            $extra = if ($case -eq 'sword') { '--anim sword --switch-loop-at 8' } else { '' }
             $before = @(Get-Content $log -Encoding UTF8 -ErrorAction SilentlyContinue).Count
             $np = Start-Process notepad -WindowStyle Maximized -PassThru
             Start-Sleep 3
-            $app = Start-Process build-wv2\GPTBootAnimation.exe -PassThru -ArgumentList "--target-title Notepad --play loop --exit-after 24 --heartbeat 4 --overlay-mode webview2 --shot-at 14 --shot-dir `"$pwd\out\wv2-$case`""
+            $app = Start-Process build-wv2\GPTBootAnimation.exe -PassThru -ArgumentList "--target-title Notepad --play loop --exit-after 24 --heartbeat 4 --overlay-mode webview2 --shot-at 14 --shot-dir `"$pwd\out\wv2-$case`" $extra"
             $exited = $app.WaitForExit(70000)
             $code = if ($exited) { $app.ExitCode } else { -1 }
             if (-not $exited) { $app | Stop-Process -Force -ErrorAction SilentlyContinue }
@@ -352,7 +353,18 @@ jobs:
             $endTag = [string]::Concat([char[]](0x6D4B,0x8BD5,0x7ED3,0x675F))
             if (-not ($new | Where-Object { $_.Contains($endTag) })) { throw "wv2 ${case}: test did not end normally" }
             if ($new | Where-Object { $_.EndsWith('WebView2 Runtime not installed, using WPF') }) { Write-Host "::warning::SKIPPED WebView2-specific checks: no WebView2 Runtime on the runner"; break }
-            if ($case -eq 'ok') {
+            if ($case -ne 'noscene') {
+              # 「最长停顿」：每 4 秒一行，至少要有两行，而且真的有新画面
+              $gap = [string]::Concat([char[]](0x6700,0x957F,0x505C,0x987F)); $newf = [string]::Concat([char[]](0x65B0,0x753B,0x9762))
+              $wb = @($new | Where-Object { $_.Contains($gap) })
+              if ($wb.Count -lt 2) { throw "wv2 ${case}: no playback heartbeat" }
+              if ([int]([regex]::Match($wb[-1].Substring($wb[-1].IndexOf($newf)), '\d+').Value) -lt 1) { throw "wv2 ${case}: no new frames in last heartbeat" }
+            }
+            if ($case -eq 'sword') {
+              # 「换循环样式」
+              if (-not ($new | Where-Object { $_.Contains([string]::Concat([char[]](0x6362,0x5FAA,0x73AF,0x6837,0x5F0F))) })) { throw "wv2 sword: style switch not logged" }
+              if ($new | Where-Object { $_.Contains($fell) }) { throw "wv2 sword: fell back to WPF" }
+            } elseif ($case -eq 'ok') {
               if (-not ($new | Where-Object { $_.Contains('WebView2') -and $_.Contains($wvFrame) })) { throw "wv2 ok: no WebView2 first frame" }
               if ($new | Where-Object { $_.Contains($fell) }) { throw "wv2 ok: fell back to WPF although scene.dll is there" }
               if (-not (Get-ChildItem "out\wv2-ok" -Filter *.png -ErrorAction SilentlyContinue)) { throw "wv2 ok: snapshot missing" }

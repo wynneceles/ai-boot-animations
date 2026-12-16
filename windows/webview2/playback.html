@@ -55,6 +55,27 @@ let fadeToken = 0,
 let lastLoopTime = -1,
     lastChange = performance.now();
 
+// 日志用：循环画面相邻两帧之间最长隔了多久（换屏卡没卡看这个数）
+let frames = 0,
+    lastFrame = 0,
+    maxGap = 0;
+
+function countFrame(now) {
+    if (lastFrame) maxGap = Math.max(maxGap, now - lastFrame);
+    lastFrame = now;
+    frames++;
+    loop.requestVideoFrameCallback(countFrame);
+}
+
+function beat() {
+    // 还停着没出新帧的时间也算进去
+    if (inLoop && !paused && !suspended && lastFrame) maxGap = Math.max(maxGap, performance.now() - lastFrame);
+    send('beat ' + (inLoop ? '循环' : '开屏') + (paused || suspended ? '（暂停）' : '') + ' 进度 ' +
+        (inLoop ? loop : intro).currentTime.toFixed(2) + ' 秒，这段新画面 ' + frames + ' 帧，最长停顿 ' + Math.round(maxGap) + ' 毫秒');
+    frames = 0;
+    maxGap = 0;
+}
+
 function opacity(value, seconds) {
     film.style.transition = 'opacity ' + Math.max(0, seconds) + 's ease-in-out';
     film.style.opacity = Math.min(1, Math.max(0, value));
@@ -149,6 +170,7 @@ function introFrame() {
 
 function resume() {
     if (finishing) return;
+    lastFrame = 0; // 暂停、最小化的时间不算卡顿
     if (paused || suspended) {
         intro.pause();
         loop.pause();
@@ -179,7 +201,7 @@ setInterval(() => {
         send('error loop playback stalled');
     }
 }, 1200);
-const COMMANDS = ['start', 'config', 'skip', 'finish', 'pause', 'suspend'];
+const COMMANDS = ['start', 'config', 'skip', 'finish', 'pause', 'suspend', 'loop', 'beat'];
 chrome.webview.addEventListener('message', ev => {
     const m = ev.data;
     if (!m || typeof m !== 'object' || !COMMANDS.includes(m.command)) return;
@@ -187,6 +209,7 @@ chrome.webview.addEventListener('message', ev => {
         case 'start':
             loopUrl = m.loop;
             cfg = m.config;
+            loop.requestVideoFrameCallback(countFrame);
             paused = m.paused;
             suspended = m.suspended;
             if (!m.withIntro || cfg.LoopBackground) loop.src = m.loop;
@@ -211,6 +234,16 @@ chrome.webview.addEventListener('message', ev => {
             cfg = m.config;
             if (!switching && !inLoop && !finishing) intro.volume = cfg.IntroVolume;
             if (revealed && !finishing) opacity(cfg.ResidualAlpha, 0);
+            break;
+        case 'loop':
+            loopUrl = m.loop;
+            if (finishing || !loop.hasAttribute('src')) break;
+            lastFrame = 0;
+            loop.src = loopUrl;
+            if (inLoop || switching) play(loop);
+            break;
+        case 'beat':
+            beat();
             break;
         case 'skip':
             handoff(true);

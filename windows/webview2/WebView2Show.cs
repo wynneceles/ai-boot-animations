@@ -30,6 +30,9 @@ namespace AntigravityBootAnimation
         bool Paused { get; }
         bool StartPaused { get; set; }
         void Apply(Config value);
+#if CODEX
+        void SwitchLoop(bool toSword);
+#endif
         void SkipIntro();
         void SetPaused(bool value);
         void Finish(bool fast);
@@ -148,6 +151,13 @@ namespace AntigravityBootAnimation
         int generation;
         bool everGotFrame;
         readonly bool startedWithIntro;
+        long nextBeat;
+        uint lastDpi;
+#if CODEX
+        // 开屏一开场就定了用哪套，中途换只影响下次；循环可以中途换
+        readonly bool introSword;
+        bool loopSword;
+#endif
 
         /// 切换显卡重启前是手动暂停：出了第一帧后恢复成手动暂停
         public bool StartPaused { get; set; }
@@ -185,6 +195,10 @@ namespace AntigravityBootAnimation
             config = settings;
             intro = withIntro;
             startedWithIntro = withIntro;
+#if CODEX
+            introSword = settings.IsSword;
+            loopSword = settings.IsSwordLoop;
+#endif
             done = onDone;
             window = new VideoWindow { FormBorderStyle = FormBorderStyle.None, ShowInTaskbar = false,
                                        StartPosition = FormStartPosition.Manual,
@@ -350,12 +364,9 @@ namespace AntigravityBootAnimation
             {
             case "ready":
                 ready = true;
-                string loopFile = Path.Combine(App.AssetsDir, "loop.mp4");
-                if (!File.Exists(loopFile))
-                    loopFile = Path.Combine(App.AssetsDir, "loop-x2.mp4");
-                Send(new { command = "start", withIntro = intro, config = config,
-                           intro = new Uri(Path.Combine(App.AssetsDir, "intro.mp4")).AbsoluteUri,
-                           loop = new Uri(loopFile).AbsoluteUri, paused = paused, suspended = hidden });
+                Send(new { command = "start", withIntro = intro, config = PageConfig(),
+                           intro = new Uri(Path.Combine(App.AssetsDir, IntroFile())).AbsoluteUri,
+                           loop = LoopUri(), paused = paused, suspended = hidden });
                 break;
             case "revealed":
                 intro = false;
@@ -377,7 +388,9 @@ namespace AntigravityBootAnimation
             default:
                 if (msg == null)
                     break;
-                if (msg.StartsWith("error "))
+                if (msg.StartsWith("beat "))
+                    Log.W("WebView2 运行中：" + Clip(msg.Substring(5)) + "，窗口 " + window.Bounds + "，缩放 " + (lastDpi * 100 / 96) + "%");
+                else if (msg.StartsWith("error "))
                     Recover(Clip(msg));
                 else if (msg.StartsWith("intro-error "))
                 {
@@ -391,6 +404,56 @@ namespace AntigravityBootAnimation
                 break;
             }
         }
+        string IntroFile()
+        {
+#if CODEX
+            return Config.IntroFileFor(introSword);
+#else
+            return "intro.mp4";
+#endif
+        }
+        string LoopUri()
+        {
+            string name = "loop";
+#if CODEX
+            if (loopSword)
+                name = "loop_sword";
+#endif
+            string file = Path.Combine(App.AssetsDir, name + ".mp4");
+            if (!File.Exists(file))
+                file = Path.Combine(App.AssetsDir, name + "-x2.mp4");
+            return new Uri(file).AbsoluteUri;
+        }
+        /// 播放页只需要这几项；拔剑开屏有自己的淡出时间和字幕
+        object PageConfig()
+        {
+            double fadeStart = config.FadeStartSeconds, fadeDuration = config.FadeDurationSeconds;
+            var subtitles = config.Subtitles;
+#if CODEX
+            if (introSword)
+            {
+                fadeStart = config.SwordFadeStartSeconds;
+                fadeDuration = config.SwordFadeDurationSeconds;
+                subtitles = config.SwordSubtitles;
+            }
+#endif
+            return new { LoopBackground = config.LoopBackground, ResidualAlpha = config.ResidualAlpha,
+                         IntroVolume = config.IntroVolume, FadeStartSeconds = fadeStart,
+                         FadeDurationSeconds = fadeDuration, ShowSubtitles = config.ShowSubtitles,
+                         Subtitles = subtitles, SubtitleWidthRatio = config.SubtitleWidthRatio,
+                         SubtitleFadeSeconds = config.SubtitleFadeSeconds };
+        }
+#if CODEX
+        /// 换循环样式：直接换片源（没有 WPF 版那 0.5 秒叠化）
+        public void SwitchLoop(bool toSword)
+        {
+            if (toSword == loopSword)
+                return;
+            loopSword = toSword;
+            Log.W("WebView2 换循环样式 → " + (toSword ? "拔剑" : "塔罗"));
+            Send(new { command = "loop", loop = LoopUri() });
+        }
+#endif
         /// 是不是本程序目录里的 playback.html（按规范化后的地址比，路径里有空格、中文、% 也认得）
         static bool IsPage(string uri)
         {
@@ -523,6 +586,13 @@ namespace AntigravityBootAnimation
             var bounds = Rectangle.FromLTRB(rect.Left, rect.Top, rect.Right, rect.Bottom);
             if (bounds.Width <= 0 || bounds.Height <= 0)
                 return;
+            uint dpi = GetDpiForWindow(Target.Hwnd);
+            if (dpi != lastDpi)
+            {
+                if (lastDpi != 0)
+                    Log.W("WebView2 目标窗口换到缩放 " + (dpi * 100 / 96) + "% 的屏");
+                lastDpi = dpi;
+            }
             if (window.Bounds != bounds)
                 Native.SetWindowPos(window.Handle, IntPtr.Zero, bounds.X, bounds.Y, bounds.Width, bounds.Height,
                                     0x214);
@@ -559,11 +629,16 @@ namespace AntigravityBootAnimation
                 Recover("首帧超时");
                 return;
             }
+            if (gotFrame && Dev.HeartbeatSec > 0 && time.ElapsedMilliseconds >= nextBeat)
+            {
+                nextBeat = time.ElapsedMilliseconds + (long)(Dev.HeartbeatSec * 1000);
+                Send(new { command = "beat" });
+            }
         }
         public void Apply(Config value)
         {
             config = value;
-            Send(new { command = "config", config = value });
+            Send(new { command = "config", config = PageConfig() });
         }
         public void SkipIntro()
         {
