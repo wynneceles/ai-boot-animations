@@ -201,7 +201,6 @@ struct TargetWindow {
     let cocoaFrame: NSRect
     let coveredByOtherApp: Bool
     let fullyCovered: Bool
-    let hasTiledNeighbor: Bool
     let overlayNeedsOrdering: Bool
     /// 目标 App 自己的选文件面板、sheet、对话框排在主窗口前面并压着它：浮层要让到这些小窗下面
     let ownDialogAbove: Bool
@@ -210,8 +209,6 @@ struct TargetWindow {
     /// 所有压着主窗口的遮挡窗（同 App 对话框或别的重叠窗口）里最靠近主窗口（最下面）的窗口号
     let lowestCoverNumber: Int?
     let overlayFrame: NSRect?   // 浮层在同一份窗口列表里的位置（Cocoa 坐标）；和目标窗口从同一份列表取，切桌面滑动中才不会各取到不同的一帧
-
-    var needsNormalLevel: Bool { coveredByOtherApp || ownDialogAbove || hasTiledNeighbor }
 }
 
 private let minimumMainWindowSize = CGSize(width: 300, height: 200)
@@ -220,20 +217,63 @@ private func isMainWindowSized(_ bounds: CGRect) -> Bool {
     bounds.width >= minimumMainWindowSize.width && bounds.height >= minimumMainWindowSize.height
 }
 
-/// 无间隙平铺的窗之间会出现系统分隔把手。判断相邻主窗的位置，
-/// 避免浮层层级随着把手出现和消失反复切换。
-private func sharesTiledEdge(_ first: CGRect, _ second: CGRect) -> Bool {
-    let edgeTolerance: CGFloat = 1  // 容许 1 点的窗口坐标取整误差
-    // 以较短的边为准，允许 Dock 造成两窗边长不同，同时排除只在角落附近相接的窗口。
-    let minimumSharedEdgeFraction: CGFloat = 0.7
+private func windowBounds(_ info: [String: Any]) -> CGRect? {
+    guard let bounds = info[kCGWindowBounds as String] as? [String: CGFloat] else { return nil }
+    return CGRect(x: bounds["X"] ?? 0, y: bounds["Y"] ?? 0,
+                  width: bounds["Width"] ?? 0, height: bounds["Height"] ?? 0)
+}
 
-    let xOverlap = min(first.maxX, second.maxX) - max(first.minX, second.minX)
-    let yOverlap = min(first.maxY, second.maxY) - max(first.minY, second.minY)
-    let sideBySide = abs(xOverlap) <= edgeTolerance &&
-        yOverlap >= min(first.height, second.height) * minimumSharedEdgeFraction
-    let stacked = abs(yOverlap) <= edgeTolerance &&
-        xOverlap >= min(first.width, second.width) * minimumSharedEdgeFraction
-    return sideBySide || stacked
+private let tiledEdgeTolerance: CGFloat = 1  // 容许 1 点的窗口坐标取整误差
+
+/// 相邻的同屏主窗可以一起显示。正在激活的 App 有任何窗口压到目标窗时，仍需让出浮层。
+private func isTiledNeighbor(pid: pid_t, of targetNumber: Int) -> Bool {
+    guard targetNumber > 0,
+          let list = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements],
+                                               kCGNullWindowID) as? [[String: Any]],
+          let targetInfo = list.first(where: { ($0[kCGWindowNumber as String] as? Int) == targetNumber }),
+          let target = windowBounds(targetInfo),
+          let primary = NSScreen.screens.first else { return false }
+    func center(_ rect: CGRect) -> CGPoint {
+        CGPoint(x: rect.midX, y: primary.frame.height - rect.midY)
+    }
+    guard let screen = NSScreen.screens.first(where: { $0.frame.contains(center(target)) }) else { return false }
+
+    // Dock 可让两窗的边长不同，按较短的边计算，排除只在角落附近相接的窗口。
+    let minimumSharedEdgeFraction: CGFloat = 0.7
+    var sharesEdge = false
+    for info in list {
+        guard (info[kCGWindowOwnerPID as String] as? pid_t) == pid,
+              (info[kCGWindowLayer as String] as? Int) == 0,
+              (info[kCGWindowAlpha as String] as? Double ?? 1) > 0,
+              let bounds = windowBounds(info) else { continue }
+
+        let xOverlap = min(target.maxX, bounds.maxX) - max(target.minX, bounds.minX)
+        let yOverlap = min(target.maxY, bounds.maxY) - max(target.minY, bounds.minY)
+        if xOverlap > 0 && yOverlap > 0 { return false }
+        guard isMainWindowSized(bounds), screen.frame.contains(center(bounds)) else { continue }
+
+        let sideBySide = abs(xOverlap) <= tiledEdgeTolerance &&
+            yOverlap >= min(target.height, bounds.height) * minimumSharedEdgeFraction
+        let stacked = abs(yOverlap) <= tiledEdgeTolerance &&
+            xOverlap >= min(target.width, bounds.width) * minimumSharedEdgeFraction
+        sharesEdge = sharesEdge || sideBySide || stacked
+    }
+    return sharesEdge
+}
+
+/// WindowManager 的分屏把手跨在窗口边上，出现或消失不代表窗口被盖住。
+private func isTilingDivider(_ bounds: CGRect, atEdgeOf target: CGRect, owner: pid_t) -> Bool {
+    // 实测把手为 12 × 52 点，给系统尺寸和坐标的取整留一点余量。
+    let maximumThickness: CGFloat = 16
+    let maximumLength: CGFloat = 64
+    let vertical = bounds.width < bounds.height &&
+        bounds.width <= maximumThickness && bounds.height <= maximumLength &&
+        min(abs(bounds.midX - target.minX), abs(bounds.midX - target.maxX)) <= tiledEdgeTolerance
+    let horizontal = bounds.height < bounds.width &&
+        bounds.height <= maximumThickness && bounds.width <= maximumLength &&
+        min(abs(bounds.midY - target.minY), abs(bounds.midY - target.maxY)) <= tiledEdgeTolerance
+    return (vertical || horizontal) &&
+        NSRunningApplication(processIdentifier: owner)?.bundleIdentifier == "com.apple.WindowManager"
 }
 
 /// preferred：上次跟随的窗口号。它还在屏上就继续跟它，不因为弹出更大的同 App 窗口（选文件面板等）就换目标
@@ -246,9 +286,8 @@ func findTargetWindow(pid: pid_t, overlayNumber: Int? = nil, ignoredNumbers: Set
         guard (w[kCGWindowOwnerPID as String] as? Int32) == pid,
               (w[kCGWindowLayer as String] as? Int) == 0,
               let num = w[kCGWindowNumber as String] as? Int,
-              let b = w[kCGWindowBounds as String] as? [String: CGFloat] else { continue }
+              let r = windowBounds(w) else { continue }
         if let a = w[kCGWindowAlpha as String] as? Double, a <= 0 { continue }
-        let r = CGRect(x: b["X"] ?? 0, y: b["Y"] ?? 0, width: b["Width"] ?? 0, height: b["Height"] ?? 0)
         guard isMainWindowSized(r) else { continue }
         if num == preferred { best = (num, r); break }
         if exactTarget { continue }
@@ -258,33 +297,21 @@ func findTargetWindow(pid: pid_t, overlayNumber: Int? = nil, ignoredNumbers: Set
     // 列表由前到后排；排在目标窗口前面、又和它重叠的别家窗口（以及本程序的设置窗口），代表目标窗口被盖住了
     var covered = false
     var fullyCovered = false
-    var hasTiledNeighbor = false
-    var aboveTarget = true
     var overlayAboveTarget = false
     var coveringWindowBelowOverlay = false
     var ownDialog = false
     var frontMain: Int?   // 排在当前目标前面、又压着它的同 App 大窗：用户点了另一个主窗口
     var dialogNumber: Int?
     var lowestCoverNumber: Int?
-    let targetCenter = CGPoint(x: r.midX, y: primary.frame.height - r.midY)
-    let targetScreenFrame = NSScreen.screens.first { $0.frame.contains(targetCenter) }?.frame
     for w in list {
-        if !aboveTarget && hasTiledNeighbor { break }
         let number = w[kCGWindowNumber as String] as? Int
-        if number == num { aboveTarget = false; continue }
-        if let overlayNumber, number == overlayNumber { overlayAboveTarget = aboveTarget; continue }
+        if number == num { break }
+        if let overlayNumber, number == overlayNumber { overlayAboveTarget = true; continue }
         if let number, ignoredNumbers.contains(number) { continue }
         guard let owner = w[kCGWindowOwnerPID as String] as? Int32,
               (w[kCGWindowLayer as String] as? Int) == 0,
-              let b = w[kCGWindowBounds as String] as? [String: CGFloat] else { continue }
+              let bounds = windowBounds(w) else { continue }
         if let a = w[kCGWindowAlpha as String] as? Double, a <= 0 { continue }
-        let bounds = CGRect(x: b["X"] ?? 0, y: b["Y"] ?? 0, width: b["Width"] ?? 0, height: b["Height"] ?? 0)
-        if !hasTiledNeighbor, owner != pid, isMainWindowSized(bounds),
-           sharesTiledEdge(r, bounds),
-           targetScreenFrame?.contains(CGPoint(x: bounds.midX, y: primary.frame.height - bounds.midY)) == true {
-            hasTiledNeighbor = true
-        }
-        guard aboveTarget else { continue }
         if owner == pid {
             // 同 App 的小窗（选文件面板、sheet、对话框）排在主窗口前面且真压着它；太小的辅助窗口不算
             let overlap = bounds.intersection(r)
@@ -306,7 +333,7 @@ func findTargetWindow(pid: pid_t, overlayNumber: Int? = nil, ignoredNumbers: Set
             }
             continue
         }
-        if bounds.intersects(r) {
+        if bounds.intersects(r) && !isTilingDivider(bounds, atEdgeOf: r, owner: owner) {
             covered = true
             if let number { lowestCoverNumber = number }
             if overlayAboveTarget { coveringWindowBelowOverlay = true }
@@ -318,12 +345,11 @@ func findTargetWindow(pid: pid_t, overlayNumber: Int? = nil, ignoredNumbers: Set
     func cocoa(_ r: CGRect) -> NSRect { NSRect(x: r.origin.x, y: primary.frame.height - r.origin.y - r.height, width: r.width, height: r.height) }
     var overlayFrame: NSRect?
     if let overlayNumber, let w = list.first(where: { ($0[kCGWindowNumber as String] as? Int) == overlayNumber }),
-       let b = w[kCGWindowBounds as String] as? [String: CGFloat] {
-        overlayFrame = cocoa(CGRect(x: b["X"] ?? 0, y: b["Y"] ?? 0, width: b["Width"] ?? 0, height: b["Height"] ?? 0))
+       let bounds = windowBounds(w) {
+        overlayFrame = cocoa(bounds)
     }
     return TargetWindow(number: num, cocoaFrame: cocoa(r),
                         coveredByOtherApp: covered, fullyCovered: fullyCovered,
-                        hasTiledNeighbor: hasTiledNeighbor,
                         overlayNeedsOrdering: !overlayAboveTarget || coveringWindowBelowOverlay,
                         ownDialogAbove: ownDialog, ownDialogNumber: dialogNumber, lowestCoverNumber: lowestCoverNumber,
                         overlayFrame: overlayFrame)
@@ -689,23 +715,29 @@ final class Show {
         workspaceObservers.append(workspace.addObserver(
             forName: NSWorkspace.didActivateApplicationNotification, object: nil, queue: .main) { [weak self] n in
             let app = n.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication
-            // 别的 App（或本程序的设置窗口）到前台：它的窗口可能马上盖到目标窗口上，窗口列表要晚几十毫秒才反映出来，先立刻降回普通层级，免得浮层压在它上面
             if let self, let app, app.processIdentifier != self.pid {
-                self.lastOtherActivation = Date()
-                // 切桌面时（正跟着桌面滑，或浮层不在当前桌面）不降层级：别的 App 的窗口在另一个桌面上，盖不到浮层；
-                // 降了又不能重新排序（会把浮层带到新桌面），滑回来时浮层会掉到目标窗口下面，整段滑动看不到背景
-                if self.overlay.isVisible && self.overlay.level != .normal && self.spaceState == .none && self.overlay.isOnActiveSpace {
-                    for w in [self.overlay, self.subWin, self.skipWin] { w.level = .normal }
-                    // 切桌面时别的 App 会在新桌面上到前台，这时浮层不在当前桌面，重新排序会把它带到新桌面上
-                    if self.lastTarget >= 0 && self.spaceState == .none && self.overlay.isOnActiveSpace {
-                        self.overlay.order(.above, relativeTo: self.lastTarget)
-                    }
-                }
+                self.noteOtherActivation(pid: app.processIdentifier)
             }
             self?.refreshTracking()
         })
     }
     var lastOtherActivation = Date.distantPast
+
+    private func noteOtherActivation(pid activatedPID: pid_t) {
+        let followingCurrentSpace = spaceState == .none && overlay.isOnActiveSpace
+        // 分屏另一侧的窗口只是贴边，无需为它预先降层。刷新窗口列表时仍照常处理真正的遮挡。
+        if followingCurrentSpace && isTiledNeighbor(pid: activatedPID, of: lastTarget) {
+            lastOtherActivation = .distantPast
+            return
+        }
+
+        // 普通 App 刚到前台时可能要盖住目标窗，窗口列表稍后才会反映出来。
+        lastOtherActivation = Date()
+        // 切桌面时改层级或重新排序，可能让浮层掉到主窗下面或跟到另一个桌面。
+        guard followingCurrentSpace, overlay.isVisible, overlay.level != .normal else { return }
+        for window in [overlay, subWin, skipWin] { window.level = .normal }
+        if lastTarget >= 0 { overlay.order(.above, relativeTo: lastTarget) }
+    }
 
     private func scheduleFollow(every interval: TimeInterval) {
         if let tick, tick.isValid, tick.timeInterval == interval { return }
@@ -843,7 +875,7 @@ final class Show {
             && abs(t.cocoaFrame.width - lastFrame.width) < 1 && abs(t.cocoaFrame.height - lastFrame.height) < 1
             && movedWithDesktop {
             if spaceState != .sliding { spaceState = .sliding; log("切桌面：浮层跟着桌面一起平移，不藏也不动它") }
-            let needNormal = t.needsNormalLevel
+            let needNormal = t.coveredByOtherApp || t.ownDialogAbove
             if needNormal { lastKeepNormal = true }
             let wasFloating = overlay.level != .normal
             syncLevelWhileSwitchingSpace(keepNormal: lastKeepNormal)
@@ -888,7 +920,7 @@ final class Show {
         let frontPID = NSWorkspace.shared.frontmostApplication?.processIdentifier ?? -1
         // 别的 App 刚到前台的 0.3 秒内先不升（它的窗口可能正要盖上来，窗口列表还没反映）；目标 App 自己在前台不受限
         let otherJustActivated = frontPID != pid && Date().timeIntervalSince(lastOtherActivation) < 0.3
-        lastKeepNormal = t.needsNormalLevel
+        lastKeepNormal = t.coveredByOtherApp || t.ownDialogAbove
         // App 自己弹出选文件面板、对话框时也降回普通层级、排到最靠近主窗口的遮挡窗下面，让这些窗口露在浮层上面；关掉后恢复
         let dialogKey = t.ownDialogAbove ? "\(t.number)/\(t.ownDialogNumber ?? -1)/\(t.lowestCoverNumber ?? -1)" : ""
         if dialogKey != lastDialogKey {
@@ -931,7 +963,7 @@ final class Show {
             if t.number != lastTarget { lastTarget = t.number; log("跟随窗口 \(t.number)") }
             return 1.0 / 60
         }
-        let level: NSWindow.Level = t.needsNormalLevel || otherJustActivated ? .normal : .floating
+        let level: NSWindow.Level = !t.coveredByOtherApp && !t.ownDialogAbove && !otherJustActivated ? .floating : .normal
         // 先把层级定好再显示，直接排到最终位置，不经过「先到最前面、再退回目标窗口上方」的中间状态
         let levelChanged = overlay.level != level
         if levelChanged {
