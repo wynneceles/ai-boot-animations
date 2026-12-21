@@ -9,6 +9,7 @@
 // Copyright (C) 2026 wynneceles
 //
 // 修改说明：
+//   2026-12-21 回收开屏、长暂停时的待命播放器和托盘图标资源。
 //   2026-11-27 把原来三个独立的小程序合并成一个。三个版本之间不同的地方（目标进程、素材、字幕、
 //     进入循环帧的时间点、托盘图标、文字）收进 Profile；共用一个托盘图标、一个设置窗口、一个开机自启。
 //     播放逻辑（Show 类）保持原样，只是改成按 Profile 取素材、日志加上应用名前缀。开屏音量默认改为 0（静音）。
@@ -353,6 +354,7 @@ namespace AIBootAnimations
 
         public static ImageSource ToImageSource(SD.Bitmap bmp)
         {
+            using (bmp)
             using (var ms = new MemoryStream())
             {
                 bmp.Save(ms, SD.Imaging.ImageFormat.Png);
@@ -1040,7 +1042,7 @@ namespace AIBootAnimations
 
         public static bool ProcessAlive(uint pid)
         {
-            try { return !Process.GetProcessById((int)pid).HasExited; } catch { return false; }
+            try { using (var process = Process.GetProcessById((int)pid)) return !process.HasExited; } catch { return false; }
         }
     }
 
@@ -1286,7 +1288,7 @@ namespace AIBootAnimations
                 intro.IsMuted = true; intro.ScrubbingEnabled = true; // 先静音打开、停在第一帧（StartIntro 再出声）
                 intro.MediaOpened += delegate
                 {
-                    if (introPrimed || introOpenedMs >= 0) return;
+                    if (intro == null || introPrimed || introOpenedMs >= 0) return;
                     try { intro.Pause(); intro.Position = TimeSpan.Zero; introOpenedMs = clock.ElapsedMilliseconds; }
                     catch (Exception ex) { L("开屏停第一帧失败：" + ex.Message); introOpenedMs = clock.ElapsedMilliseconds; }
                 };
@@ -1719,7 +1721,7 @@ namespace AIBootAnimations
                 swapFrom = null; swapTo = null; handFrom = null; handTo = null;
                 foreach (var m in new[] { loopA, loopB, retiring }) DisposePlayer(m);
                 loopA = null; loopB = null; activeLoop = null; retiring = null;
-                if (intro != null) { introClosing = true; try { intro.Visibility = Visibility.Collapsed; intro.Stop(); intro.Close(); } catch { } }
+                ReleaseIntro(intro);
                 L("静态背景：停在开屏最后一帧，播放器已全部关掉");
             };
             if (stopAfter <= 0) { stop(); return; }
@@ -1748,14 +1750,14 @@ namespace AIBootAnimations
             }
             loopStale = false;
             if (loopA == null) CreateLoops();   // 播放器已经关掉了就重建
-            else if (activeLoop != null) activeLoop.Play(); // 还在淡入、没来得及关：接着放（进静态前若暂停过，这里恢复）
+            else if (activeLoop != null) { PrimeStandby(); activeLoop.Play(); } // 还在淡入、没来得及关：接着放（进静态前若暂停过，这里恢复）
             if (intro != null && !introClosing)
             {
                 // 开屏播放器还没关（开屏尾巴暂停在半路时开了又马上关）：它垫在静态图下面、盖在循环上面，淡出关掉
                 introClosing = true;
                 var iv = intro;
                 var f = new DoubleAnimation(0, TimeSpan.FromSeconds(0.25));
-                f.Completed += delegate { iv.Visibility = Visibility.Collapsed; try { iv.Stop(); iv.Close(); } catch { } };
+                f.Completed += delegate { ReleaseIntro(iv); };
                 iv.BeginAnimation(UIElement.OpacityProperty, f);
             }
             lastMoveMs = clock.ElapsedMilliseconds; lastPos = -1; // 卡住检测从现在重新算
@@ -1808,13 +1810,53 @@ namespace AIBootAnimations
             return x.GetType().Name + " 0x" + x.HResult.ToString("X8") + " " + x.Message;
         }
 
+        // 淡出后移除开屏播放器，避免遮挡检查再次对已关闭的播放器调用 Pause。
+        void ReleaseIntro(MediaElement player)
+        {
+            if (player == null || player != intro) return;
+            introClosing = true;
+            intro = null;
+            volDur = -1;
+            player.Visibility = Visibility.Collapsed;
+            player.BeginAnimation(UIElement.OpacityProperty, null);
+            DisposePlayer(player);
+        }
+
+        // 暂停时保留当前画面。临近接缝时也保留待命播放器，
+        // 只在恢复后还有足够预加载时间时才释放。
+        long pauseSince;
+        void ParkStandby(long now)
+        {
+            if (!paused || now - pauseSince < 8000 || phase != Phase.Revealed ||
+                !introGone || !loopFramed || isStatic || stillLeaving || retiring != null ||
+                swapFrom != null || handTo != null || candidate != null || fadingOut != null || pendingAt != 0 ||
+                activeLoop == null || loopA == null || loopB == null || !overlapLoop) return;
+            var duration = activeLoop.NaturalDuration;
+            if (!duration.HasTimeSpan ||
+                duration.TimeSpan.TotalSeconds / 2 - activeLoop.Position.TotalSeconds - handLead < 1.5) return;
+            var standby = OtherLoop(activeLoop);
+            loopA = activeLoop;
+            loopB = null;
+            DisposePlayer(standby);
+            L("长暂停：释放待命播放器");
+        }
+
+        void PrimeStandby()
+        {
+            if (loopB != null || loopA == null || activeLoop != loopA) return;
+            loopB = MakeLoopPlayer();
+            Panel.SetZIndex(loopB, 0);
+            grid.Children.Add(loopB);
+            L("恢复待命播放器");
+        }
+
         /// 关掉一个播放器并从画面里拿走
         void DisposePlayer(MediaElement m)
         {
             if (m == null) return;
             m.MediaEnded -= OnLoopEnded;
             m.MediaFailed -= OnLoopFailed;
-            try { m.Stop(); m.Close(); } catch { }
+            try { m.Close(); } catch (Exception ex) { L("关闭播放器失败：" + ex.Message); }
             grid.Children.Remove(m);
         }
 
@@ -1860,7 +1902,7 @@ namespace AIBootAnimations
                 var iv = intro;
                 introClosing = true;
                 var fade = new DoubleAnimation(0, TimeSpan.FromSeconds(0.25));
-                fade.Completed += delegate { iv.Visibility = Visibility.Collapsed; try { iv.Stop(); iv.Close(); } catch { } }; // 开屏打不开时关它也可能报错
+                fade.Completed += delegate { ReleaseIntro(iv); };
                 iv.BeginAnimation(UIElement.OpacityProperty, fade);
                 return;
             }
@@ -2222,6 +2264,7 @@ namespace AIBootAnimations
             {
                 pendingAt = RebuildLoops(pendingWhy) ? 0 : now + 1000; // 被退避挡住就过一秒再问
             }
+            ParkStandby(now);
             Watchdog(now);
 
             if (!introPrimed && intro != null && !introGone)
@@ -2546,7 +2589,7 @@ namespace AIBootAnimations
             var fade = new DoubleAnimation(0, TimeSpan.FromSeconds(0.9)) { EasingFunction = new SineEase { EasingMode = EasingMode.EaseInOut } };
             var iv = intro;
             introClosing = true;
-            fade.Completed += delegate { iv.Visibility = Visibility.Collapsed; try { iv.Stop(); iv.Close(); } catch { } }; // 开屏打不开时关它也可能报错
+            fade.Completed += delegate { ReleaseIntro(iv); };
             intro.BeginAnimation(UIElement.OpacityProperty, fade);
             RampVolume(0, 0.9); // 开屏音效随画面一起淡出
             Reveal(true);
@@ -2626,8 +2669,10 @@ namespace AIBootAnimations
             hooks.Clear();
             try { SystemEvents.SessionSwitch -= onSession; SystemEvents.DisplaySettingsChanged -= onDisplay; } catch { }
             DropCandidate();
-            foreach (var m in new[] { intro, loopA, loopB, retiring, fadingOut })
-                if (m != null) { try { m.Stop(); m.Close(); } catch { } }
+            foreach (var m in grid.Children.OfType<MediaElement>().ToArray()) DisposePlayer(m);
+            fadingOut = null;
+            intro = loopA = loopB = activeLoop = retiring = null;
+            swapFrom = swapTo = handFrom = handTo = null;
             try { CloseSurface(); }
             catch (Exception ex) { L("关浮层出错：" + ex.Message); }
             L("播放结束");
@@ -2733,10 +2778,12 @@ namespace AIBootAnimations
                 if (handTo != null) { handTo.Pause(); handTo.Position = TimeSpan.Zero; handFrom = null; handTo = null; } // 正在重叠交接：新的退回待命
                 foreach (var m in new[] { intro, loopA, loopB, retiring, fadingOut }) // retiring：重建时还盖在最上面的旧画面（只有手动暂停会赶上它，自动暂停等重建完）
                     if (m != null) { try { m.Pause(); } catch { } }
+                pauseSince = clock.ElapsedMilliseconds;
                 paused = true;
             }
             else
             {
+                PrimeStandby();
                 paused = false;
                 if (!introGone && intro != null) intro.Play();   // 开屏尾巴被暂停在半路：接着放完
                 else if (activeLoop != null) activeLoop.Play();
@@ -3448,14 +3495,28 @@ namespace AIBootAnimations
             if (win != null) { try { win.Close(); } catch { } }
             if (trayMenu != null) { try { trayMenu.Dispose(); } catch { } }
             if (tray != null) { tray.Visible = false; tray.Dispose(); tray = null; }
+            if (trayIcon != null) { trayIcon.Dispose(); trayIcon = null; }
             Log.W("退出");
             Shutdown();
         }
 
         // ── 托盘：一个图标。左键打开「启动设置」，右键是一个小菜单（启动设置、各场暂停/继续、退出）──
+        [DllImport("user32.dll")]
+        static extern bool DestroyIcon(IntPtr handle);
+        SD.Icon trayIcon;
+        static SD.Icon CreateTrayIcon()
+        {
+            using (var bitmap = Icons.Render(Icons.Claude, 32))
+            {
+                var handle = bitmap.GetHicon();
+                try { using (var icon = SD.Icon.FromHandle(handle)) return (SD.Icon)icon.Clone(); }
+                finally { DestroyIcon(handle); }
+            }
+        }
+
         void SetupTray()
         {
-            tray = new WF.NotifyIcon { Icon = SD.Icon.FromHandle(Icons.Render(Icons.Claude, 32).GetHicon()), Text = "开机动画 · Claude / ChatGPT / Antigravity / DeepSeek Harness", Visible = true };
+            tray = new WF.NotifyIcon { Icon = (trayIcon = CreateTrayIcon()), Text = "开机动画 · Claude / ChatGPT / Antigravity / DeepSeek Harness", Visible = true };
             tray.MouseUp += delegate (object s, WF.MouseEventArgs ev)
             {
                 if (ev.Button == WF.MouseButtons.Left) OpenSettings();
@@ -3589,7 +3650,11 @@ namespace AIBootAnimations
             var show = p.Current;
             d.Add(show == null ? "开启循环背景" : "关掉动画 / 循环背景", null, delegate { if (p.Current != null) StopShow(p); else PreviewLoop(p); });
             var pause = new WF.ToolStripMenuItem(show != null && show.Paused ? "继续播放循环背景" : "暂停循环背景") { Enabled = show != null && show.CanPause };
-            pause.Click += delegate { if (p.Current == show && show != null && show.CanPause) show.SetPaused(!show.Paused); };
+            var weakShow = new WeakReference(show);
+            pause.Click += delegate {
+                var current = weakShow.Target as Show;
+                if (current != null && p.Current == current && current.CanPause) current.SetPaused(!current.Paused);
+            };
             d.Add(pause);
             return top;
         }
