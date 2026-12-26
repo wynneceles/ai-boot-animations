@@ -1,0 +1,278 @@
+﻿2026-12-26 03:33:16.487 显卡：未识别，不用切换独显
+2026-12-26 03:33:16.532 启动 --target-title Notepad --play intro --exit-after 20 --shot-at 1,2,5,9,11,12,14,17 --shot-dir D:\a\ai-boot-animations\ai-boot-animations\out\intro  版本 1.3.0  程序目录 D:\a\ai-boot-animations\ai-boot-animations\build\  缩放模式 每块屏单独缩放 V2（之前=0）  显卡渲染等级 2  浮层 hosted
+2026-12-26 03:33:16.765 循环段：重叠交接（loop-x2.mp4）
+2026-12-26 03:33:17.282 浮层样式 0x8090080 layered=1 mode=hosted
+2026-12-26 03:33:17.284 开始播放开屏动画，窗口 393710 (0,0 1024x720)
+2026-12-26 03:33:17.423 字幕 1 出现，视频时间 0.000
+2026-12-26 03:33:18.349 截图 D:\a\ai-boot-animations\ai-boot-animations\out\intro\shot_01.0.png  播放阶段=Intro 透明度=1.00 样式=0x8090080 中心点击落到=浮层 hit=overlay
+2026-12-26 03:33:19.373 截图 D:\a\ai-boot-animations\ai-boot-animations\out\intro\shot_02.0.png  播放阶段=Intro 透明度=1.00 样式=0x8090080 中心点击落到=浮层 hit=overlay
+2026-12-26 03:33:22.439 截图 D:\a\ai-boot-animations\ai-boot-animations\out\intro\shot_05.0.png  播放阶段=Intro 透明度=1.00 样式=0x8090080 中心点击落到=浮层 hit=overlay
+2026-12-26 03:33:25.080 字幕 1 消失，视频时间 3.836
+2026-12-26 03:33:25.584 字幕 2 出现，视频时间 4.340
+2026-12-26 03:33:26.451 截图 D:\a\ai-boot-animations\ai-boot-animations\out\intro\shot_09.0.png  播放阶段=Intro 透明度=1.00 样式=0x8090080 中心点击落到=浮层 hit=overlay
+2026-12-26 03:33:28.058 字幕 2 消失，视频时间 6.814
+2026-12-26 03:33:28.435 截图 D:\a\ai-boot-animations\ai-boot-animations\out\intro\shot_11.0.png  播放阶段=Intro 透明度=1.00 样式=0x8090080 中心点击落到=浮层 hit=overlay
+2026-12-26 03:33:29.465 截图 D:\a\ai-boot-animations\ai-boot-animations\out\intro\shot_12.0.png  播放阶段=Intro 透明度=1.00 样式=0x8090080 中心点击落到=浮层 hit=overlay
+2026-12-26 03:33:31.487 截图 D:\a\ai-boot-animations\ai-boot-animations\out\intro\shot_14.0.png  播放阶段=Intro 透明度=1.00 样式=0x8090080 中心点击落到=浮层 hit=overlay
+2026-12-26 03:33:32.957 进入循环帧，透出界面
+2026-12-26 03:33:34.399 截图 D:\a\ai-boot-animations\ai-boot-animations\out\intro\shot_17.0.png  播放阶段=Revealed 透明度=0.25 样式=0x80900A0 中心点击落到=目标窗口 hit=target
+2026-12-26 03:33:37.362 播放结束
+2026-12-26 03:33:37.362 测试结束
+2026-12-26 03:33:41.380 显卡：未识别，不用切换独显
+2026-12-26 03:33:41.421 启动 --target-title Notepad --play intro --test-skip 3 --exit-after 8 --shot-at 2.5,3.4,4.5,7 --shot-dir D:\a\ai-boot-animations\ai-boot-animations\out\skip  版本 1.3.0  程序目录 D:\a\ai-boot-animations\ai-boot-animations\build\  缩放模式 每块屏单独缩放 V2（之前=0）  显卡渲染等级 2  浮层 hosted
+2026-12-26 03:33:41.600 循环段：重叠交接（loop-x2.mp4）
+2026-12-26 03:33:41.673 浮层样式 0x8090080 layered=1 mode=hosted
+2026-12-26 03:33:41.674 开始播放开屏动画，窗口 524776 (0,0 1024x720)
+2026-12-26 03:33:41.713 字幕 1 出现，视频时间 0.000
+2026-12-26 03:33:44.379 截图 D:\a\ai-boot-animations\ai-boot-animations\out\skip\shot_02.5.png  播放阶段=Intro 透明度=1.00 样式=0x8090080 中心点击落到=浮层 hit=overlay
+2026-12-26 03:33:44.710 点了跳过开屏
+2026-12-26 03:33:44.716 进入循环帧，透出界面
+2026-12-26 03:33:45.222 截图 D:\a\ai-boot-animations\ai-boot-animations\out\skip\shot_03.4.png  播放阶段=Revealed 透明度=0.72 样式=0x80900A0 中心点击落到=目标窗口 hit=target
+2026-12-26 03:33:46.310 截图 D:\a\ai-boot-animations\ai-boot-animations\out\skip\shot_04.5.png  播放阶段=Revealed 透明度=0.25 样式=0x80900A0 中心点击落到=目标窗口 hit=target
+2026-12-26 03:33:48.808 截图 D:\a\ai-boot-animations\ai-boot-animations\out\skip\shot_07.0.png  播放阶段=Revealed 透明度=0.25 样式=0x80900A0 中心点击落到=目标窗口 hit=target
+2026-12-26 03:33:49.766 循环交接（第 1 次）：错位 128ms，下次提前 128ms
+2026-12-26 03:33:49.825 播放结束
+2026-12-26 03:33:49.826 测试结束
+2026-12-26 03:33:53.759 显卡：未识别，不用切换独显
+2026-12-26 03:33:53.803 启动 --target-title Notepad --play loop --exit-after 14 --shot-at 2,6,12 --shot-dir D:\a\ai-boot-animations\ai-boot-animations\out\loop  版本 1.3.0  程序目录 D:\a\ai-boot-animations\ai-boot-animations\build\  缩放模式 每块屏单独缩放 V2（之前=0）  显卡渲染等级 2  浮层 hosted
+2026-12-26 03:33:53.995 循环段：重叠交接（loop-x2.mp4）
+2026-12-26 03:33:54.043 浮层样式 0x80900A0 layered=1 mode=hosted
+2026-12-26 03:33:54.043 直接开启循环背景，窗口 589986
+2026-12-26 03:33:56.249 截图 D:\a\ai-boot-animations\ai-boot-animations\out\loop\shot_02.0.png  播放阶段=Revealed 透明度=0.25 样式=0x80900A0 中心点击落到=目标窗口 hit=target
+2026-12-26 03:33:59.125 循环交接（第 1 次）：错位 102ms，下次提前 102ms
+2026-12-26 03:34:00.213 截图 D:\a\ai-boot-animations\ai-boot-animations\out\loop\shot_06.0.png  播放阶段=Revealed 透明度=0.25 样式=0x80900A0 中心点击落到=目标窗口 hit=target
+2026-12-26 03:34:03.182 循环交接（第 2 次）：错位 29ms，下次提前 131ms
+2026-12-26 03:34:06.193 截图 D:\a\ai-boot-animations\ai-boot-animations\out\loop\shot_12.0.png  播放阶段=Revealed 透明度=0.25 样式=0x80900A0 中心点击落到=目标窗口 hit=target
+2026-12-26 03:34:07.161 循环交接（第 3 次）：错位 -9ms，下次提前 122ms
+2026-12-26 03:34:08.115 播放结束
+2026-12-26 03:34:08.116 测试结束
+2026-12-26 03:34:12.049 显卡：未识别，不用切换独显
+2026-12-26 03:34:12.094 启动 --target-title Notepad --play loop --exit-after 32 --legacy-loop --loop-cut 0.8 --stall-test 10 --recycle-every 5 --heartbeat 4 --shot-at 9,16,30 --shot-dir D:\a\ai-boot-animations\ai-boot-animations\out\selfheal  版本 1.3.0  程序目录 D:\a\ai-boot-animations\ai-boot-animations\build\  缩放模式 每块屏单独缩放 V2（之前=0）  显卡渲染等级 2  浮层 hosted
+2026-12-26 03:34:12.277 循环段：放完再接（loop.mp4）
+2026-12-26 03:34:12.322 浮层样式 0x80900A0 layered=1 mode=hosted
+2026-12-26 03:34:12.323 直接开启循环背景，窗口 655522
+2026-12-26 03:34:16.394 循环背景运行中：已循环 4 圈，自动恢复 0 次，进度 0.38 秒，CPU （首次采样），内存 351MB（私有 372MB），句柄 1020
+2026-12-26 03:34:20.652 循环背景运行中：已循环 8 圈，自动恢复 0 次，进度 0.00 秒，CPU 87.7%，内存 379MB（私有 397MB），句柄 1032
+2026-12-26 03:34:21.481 截图 D:\a\ai-boot-animations\ai-boot-animations\out\selfheal\shot_09.0.png  播放阶段=Revealed 透明度=0.25 样式=0x80900A0 中心点击落到=目标窗口 hit=target
+2026-12-26 03:34:22.319 测试：故意把正在放的循环播放器暂停，等自愈接回来
+2026-12-26 03:34:24.902 循环背景运行中：已循环 11 圈，自动恢复 0 次，进度 0.09 秒，CPU 38.4%，内存 384MB（私有 400MB），句柄 1041
+2026-12-26 03:34:25.684 循环背景自动恢复（画面 3.1 秒没动）：第 1 次，已循环 11 圈，当时进度 0.09 秒
+2026-12-26 03:34:26.475 恢复成功：循环背景又动起来了
+2026-12-26 03:34:28.477 截图 D:\a\ai-boot-animations\ai-boot-animations\out\selfheal\shot_16.0.png  播放阶段=Revealed 透明度=0.25 样式=0x80900A0 中心点击落到=目标窗口 hit=target
+2026-12-26 03:34:29.070 循环背景运行中：已循环 14 圈，自动恢复 1 次，进度 0.45 秒，CPU 66.8%，内存 514MB（私有 564MB），句柄 1104
+2026-12-26 03:34:32.331 测试：故意把正在放的循环播放器暂停，等自愈接回来
+2026-12-26 03:34:33.072 循环背景运行中：已循环 18 圈，自动恢复 1 次，进度 0.12 秒，CPU 88.5%，内存 525MB（私有 574MB），句柄 1095
+2026-12-26 03:34:35.933 循环背景自动恢复（画面 3.1 秒没动）：第 2 次，已循环 18 圈，当时进度 0.12 秒
+2026-12-26 03:34:36.712 恢复成功：循环背景又动起来了
+2026-12-26 03:34:37.241 循环背景运行中：已循环 18 圈，自动恢复 2 次，进度 0.00 秒，CPU 26.4%，内存 536MB（私有 600MB），句柄 1119
+2026-12-26 03:34:41.460 循环背景运行中：已循环 23 圈，自动恢复 2 次，进度 0.50 秒，CPU 91.0%，内存 528MB（私有 582MB），句柄 1122
+2026-12-26 03:34:42.362 测试：故意把正在放的循环播放器暂停，等自愈接回来
+2026-12-26 03:34:42.519 截图 D:\a\ai-boot-animations\ai-boot-animations\out\selfheal\shot_30.0.png  播放阶段=Revealed 透明度=0.25 样式=0x80900A0 中心点击落到=目标窗口 hit=target
+2026-12-26 03:34:44.387 播放结束
+2026-12-26 03:34:44.388 测试结束
+2026-12-26 03:34:48.325 显卡：未识别，不用切换独显
+2026-12-26 03:34:48.368 启动 --target-title Notepad --play loop --exit-after 30 --legacy-loop --loop-cut 0.8 --recycle-every 2 --standby-fail-test 2 --heartbeat 4  版本 1.3.0  程序目录 D:\a\ai-boot-animations\ai-boot-animations\build\  缩放模式 每块屏单独缩放 V2（之前=0）  显卡渲染等级 2  浮层 hosted
+2026-12-26 03:34:48.555 循环段：放完再接（loop.mp4）
+2026-12-26 03:34:48.603 浮层样式 0x80900A0 layered=1 mode=hosted
+2026-12-26 03:34:48.603 直接开启循环背景，窗口 851998
+2026-12-26 03:34:52.634 循环背景运行中：已循环 3 圈，自动恢复 0 次，进度 0.00 秒，CPU （首次采样），内存 371MB（私有 397MB），句柄 1049
+2026-12-26 03:34:53.422 待命播放器没换成（FileNotFoundException 0x80070002 Cannot find the media file.），旧的继续用，画面不受影响（连续第 1 次，已循环 4 圈）
+2026-12-26 03:34:56.836 循环背景运行中：已循环 8 圈，自动恢复 0 次，进度 0.44 秒，CPU 88.5%，内存 383MB（私有 407MB），句柄 1099
+2026-12-26 03:34:56.836 待命播放器没换成（FileNotFoundException 0x80070002 Cannot find the media file.），旧的继续用，画面不受影响（连续第 1 次，已循环 8 圈）
+2026-12-26 03:35:00.410 待命播放器没换成（FileNotFoundException 0x80070002 Cannot find the media file.），旧的继续用，画面不受影响（连续第 1 次，已循环 12 圈）
+2026-12-26 03:35:01.020 循环背景运行中：已循环 13 圈，自动恢复 0 次，进度 0.18 秒，CPU 86.9%，内存 386MB（私有 413MB），句柄 1095
+2026-12-26 03:35:03.748 待命播放器没换成（FileNotFoundException 0x80070002 Cannot find the media file.），旧的继续用，画面不受影响（连续第 1 次，已循环 16 圈）
+2026-12-26 03:35:05.220 循环背景运行中：已循环 17 圈，自动恢复 0 次，进度 0.00 秒，CPU 84.4%，内存 391MB（私有 409MB），句柄 1096
+2026-12-26 03:35:07.419 待命播放器没换成（FileNotFoundException 0x80070002 Cannot find the media file.），旧的继续用，画面不受影响（连续第 1 次，已循环 20 圈）
+2026-12-26 03:35:09.394 循环背景运行中：已循环 22 圈，自动恢复 0 次，进度 0.68 秒，CPU 85.2%，内存 412MB（私有 442MB），句柄 1160
+2026-12-26 03:35:10.911 待命播放器没换成（FileNotFoundException 0x80070002 Cannot find the media file.），旧的继续用，画面不受影响（连续第 2 次，已循环 24 圈）
+2026-12-26 03:35:13.399 循环背景运行中：已循环 26 圈，自动恢复 0 次，进度 0.00 秒，CPU 88.5%，内存 385MB（私有 412MB），句柄 1122
+2026-12-26 03:35:14.687 待命播放器没换成（FileNotFoundException 0x80070002 Cannot find the media file.），旧的继续用，画面不受影响（连续第 1 次，已循环 28 圈）
+2026-12-26 03:35:17.606 循环背景运行中：已循环 31 圈，自动恢复 0 次，进度 0.64 秒，CPU 87.9%，内存 396MB（私有 424MB），句柄 1130
+2026-12-26 03:35:18.194 待命播放器没换成（FileNotFoundException 0x80070002 Cannot find the media file.），旧的继续用，画面不受影响（连续第 1 次，已循环 32 圈）
+2026-12-26 03:35:18.621 播放结束
+2026-12-26 03:35:18.622 测试结束
+2026-12-26 03:35:22.615 显卡：未识别，不用切换独显
+2026-12-26 03:35:22.658 启动 --target-title Notepad --play loop --exit-after 34 --legacy-loop  版本 1.3.0  程序目录 D:\a\ai-boot-animations\ai-boot-animations\build\  缩放模式 每块屏单独缩放 V2（之前=0）  显卡渲染等级 2  浮层 hosted
+2026-12-26 03:35:22.836 循环段：放完再接（loop.mp4）
+2026-12-26 03:35:22.884 浮层样式 0x80900A0 layered=1 mode=hosted
+2026-12-26 03:35:22.884 直接开启循环背景，窗口 524554
+2026-12-26 03:35:56.911 播放结束
+2026-12-26 03:35:56.912 测试结束
+2026-12-26 03:36:01.906 显卡：未识别，不用切换独显
+2026-12-26 03:36:01.947 启动 --target-title Notepad --play loop --exit-after 34 --recycle-every 2  版本 1.3.0  程序目录 D:\a\ai-boot-animations\ai-boot-animations\build\  缩放模式 每块屏单独缩放 V2（之前=0）  显卡渲染等级 2  浮层 hosted
+2026-12-26 03:36:02.130 循环段：重叠交接（loop-x2.mp4）
+2026-12-26 03:36:02.177 浮层样式 0x80900A0 layered=1 mode=hosted
+2026-12-26 03:36:02.177 直接开启循环背景，窗口 721242
+2026-12-26 03:36:07.317 循环交接（第 1 次）：错位 144ms，下次提前 144ms
+2026-12-26 03:36:11.310 循环交接（第 2 次）：错位 4ms，下次提前 148ms
+2026-12-26 03:36:15.284 循环交接（第 3 次）：错位 -32ms，下次提前 116ms
+2026-12-26 03:36:19.313 循环交接（第 4 次）：错位 25ms，下次提前 141ms
+2026-12-26 03:36:23.281 循环交接（第 5 次）：错位 -30ms，下次提前 111ms
+2026-12-26 03:36:36.214 播放结束
+2026-12-26 03:36:36.215 测试结束
+2026-12-26 03:36:41.019 显卡：未识别，不用切换独显
+2026-12-26 03:36:41.061 启动 --target-title Notepad --play intro --exit-after 24  版本 1.3.0  程序目录 D:\a\ai-boot-animations\ai-boot-animations\build\  缩放模式 每块屏单独缩放 V2（之前=0）  显卡渲染等级 2  浮层 hosted
+2026-12-26 03:36:41.240 循环段：重叠交接（loop-x2.mp4）
+2026-12-26 03:36:41.314 浮层样式 0x8090080 layered=1 mode=hosted
+2026-12-26 03:36:41.315 开始播放开屏动画，窗口 721350 (0,0 1024x720)
+2026-12-26 03:36:41.351 字幕 1 出现，视频时间 0.000
+2026-12-26 03:36:47.591 字幕 1 消失，视频时间 3.839
+2026-12-26 03:36:48.089 字幕 2 出现，视频时间 4.336
+2026-12-26 03:36:50.557 字幕 2 消失，视频时间 6.805
+2026-12-26 03:36:55.462 进入循环帧，透出界面
+2026-12-26 03:37:05.367 播放结束
+2026-12-26 03:37:05.368 测试结束
+2026-12-26 03:37:10.089 显卡：未识别，不用切换独显
+2026-12-26 03:37:10.134 启动 --target-title Notepad --play loop --exit-after 34 --stall-test 9  版本 1.3.0  程序目录 D:\a\ai-boot-animations\ai-boot-animations\build\  缩放模式 每块屏单独缩放 V2（之前=0）  显卡渲染等级 2  浮层 hosted
+2026-12-26 03:37:10.324 循环段：重叠交接（loop-x2.mp4）
+2026-12-26 03:37:10.373 浮层样式 0x80900A0 layered=1 mode=hosted
+2026-12-26 03:37:10.373 直接开启循环背景，窗口 590182
+2026-12-26 03:37:15.517 循环交接（第 1 次）：错位 148ms，下次提前 148ms
+2026-12-26 03:37:19.330 测试：故意把正在放的循环播放器暂停，等自愈接回来
+2026-12-26 03:37:19.478 循环交接（第 2 次）：错位 -172ms，下次提前 0ms
+2026-12-26 03:37:23.618 循环交接（第 3 次）：错位 138ms，下次提前 138ms
+2026-12-26 03:37:27.619 循环交接（第 4 次）：错位 1ms，下次提前 139ms
+2026-12-26 03:37:28.342 测试：故意把正在放的循环播放器暂停，等自愈接回来
+2026-12-26 03:37:31.623 循环背景自动恢复（画面 3.3 秒没动）：第 1 次，已循环 4 圈，当时进度 1.53 秒
+2026-12-26 03:37:32.385 恢复成功：循环背景又动起来了
+2026-12-26 03:37:36.719 循环交接（第 5 次）：错位 6ms，下次提前 145ms
+2026-12-26 03:37:37.403 测试：故意把正在放的循环播放器暂停，等自愈接回来
+2026-12-26 03:37:40.900 循环背景自动恢复（画面 3.3 秒没动）：第 2 次，已循环 5 圈，当时进度 1.50 秒
+2026-12-26 03:37:41.718 恢复成功：循环背景又动起来了
+2026-12-26 03:37:44.412 播放结束
+2026-12-26 03:37:44.413 测试结束
+2026-12-26 03:37:50.644 显卡：未识别，不用切换独显
+2026-12-26 03:37:50.694 启动 --target-title Notepad --play loop --exit-after 50 --perf-log 10 --overlay-mode perpixel --shot-at 20 --shot-dir D:\a\ai-boot-animations\ai-boot-animations\out\perf\perpixel  版本 1.3.0  程序目录 D:\a\ai-boot-animations\ai-boot-animations\build\  缩放模式 每块屏单独缩放 V2（之前=0）  显卡渲染等级 2  浮层 perpixel
+2026-12-26 03:37:50.903 循环段：重叠交接（loop-x2.mp4）
+2026-12-26 03:37:50.972 浮层样式 0x80800A0 layered=1 mode=perpixel
+2026-12-26 03:37:50.972 直接开启循环背景，窗口 983478
+2026-12-26 03:37:56.144 循环交接（第 1 次）：错位 124ms，下次提前 124ms
+2026-12-26 03:38:00.115 循环交接（第 2 次）：错位 -8ms，下次提前 116ms
+2026-12-26 03:38:00.711 性能：CPU 65.5%，内存 366MB（私有 387MB），句柄 1007
+2026-12-26 03:38:04.120 循环交接（第 3 次）：错位 6ms，下次提前 122ms
+2026-12-26 03:38:08.115 循环交接（第 4 次）：错位 -3ms，下次提前 118ms
+2026-12-26 03:38:10.701 性能：CPU 72.4%，内存 369MB（私有 391MB），句柄 1012
+2026-12-26 03:38:11.122 截图 D:\a\ai-boot-animations\ai-boot-animations\out\perf\perpixel\shot_20.0.png  播放阶段=Revealed 透明度=0.25 样式=0x80800A0 中心点击落到=目标窗口 hit=target
+2026-12-26 03:38:12.121 循环交接（第 5 次）：错位 -5ms，下次提前 113ms
+2026-12-26 03:38:20.710 性能：CPU 71.6%，内存 370MB（私有 394MB），句柄 1014
+2026-12-26 03:38:30.701 性能：CPU 62.2%，内存 375MB（私有 394MB），句柄 1003
+2026-12-26 03:38:40.706 性能：CPU 65.0%，内存 374MB（私有 392MB），句柄 1018
+2026-12-26 03:38:41.014 播放结束
+2026-12-26 03:38:41.016 测试结束
+2026-12-26 03:38:44.722 显卡：未识别，不用切换独显
+2026-12-26 03:38:44.769 启动 --target-title Notepad --play loop --exit-after 50 --perf-log 10 --overlay-mode hosted --shot-at 20 --shot-dir D:\a\ai-boot-animations\ai-boot-animations\out\perf\hosted  版本 1.3.0  程序目录 D:\a\ai-boot-animations\ai-boot-animations\build\  缩放模式 每块屏单独缩放 V2（之前=0）  显卡渲染等级 2  浮层 hosted
+2026-12-26 03:38:44.985 循环段：重叠交接（loop-x2.mp4）
+2026-12-26 03:38:45.039 浮层样式 0x80900A0 layered=1 mode=hosted
+2026-12-26 03:38:45.039 直接开启循环背景，窗口 852444
+2026-12-26 03:38:50.167 循环交接（第 1 次）：错位 130ms，下次提前 130ms
+2026-12-26 03:38:54.137 循环交接（第 2 次）：错位 -31ms，下次提前 100ms
+2026-12-26 03:38:54.771 性能：CPU 59.3%，内存 358MB（私有 376MB），句柄 1026
+2026-12-26 03:38:58.205 循环交接（第 3 次）：错位 56ms，下次提前 156ms
+2026-12-26 03:39:02.197 循环交接（第 4 次）：错位 -21ms，下次提前 135ms
+2026-12-26 03:39:04.772 性能：CPU 62.6%，内存 353MB（私有 378MB），句柄 1033
+2026-12-26 03:39:05.265 截图 D:\a\ai-boot-animations\ai-boot-animations\out\perf\hosted\shot_20.0.png  播放阶段=Revealed 透明度=0.25 样式=0x80900A0 中心点击落到=目标窗口 hit=target
+2026-12-26 03:39:06.172 循环交接（第 5 次）：错位 1ms，下次提前 137ms
+2026-12-26 03:39:14.792 性能：CPU 62.7%，内存 362MB（私有 379MB），句柄 1032
+2026-12-26 03:39:24.800 性能：CPU 60.8%，内存 354MB（私有 380MB），句柄 1024
+2026-12-26 03:39:34.793 性能：CPU 67.4%，内存 387MB（私有 409MB），句柄 1030
+2026-12-26 03:39:35.136 播放结束
+2026-12-26 03:39:35.137 测试结束
+2026-12-26 03:39:38.552 显卡：未识别，不用切换独显
+2026-12-26 03:39:38.597 启动 --target-title Notepad --play loop --exit-after 50 --perf-log 10 --overlay-mode opaque --shot-at 20 --shot-dir D:\a\ai-boot-animations\ai-boot-animations\out\perf\opaque  版本 1.3.0  程序目录 D:\a\ai-boot-animations\ai-boot-animations\build\  缩放模式 每块屏单独缩放 V2（之前=0）  显卡渲染等级 2  浮层 opaque
+2026-12-26 03:39:38.796 循环段：重叠交接（loop-x2.mp4）
+2026-12-26 03:39:38.853 浮层样式 0x80000A0 layered=0 mode=opaque
+2026-12-26 03:39:38.853 直接开启循环背景，窗口 1311208
+2026-12-26 03:39:43.948 循环交接（第 1 次）：错位 130ms，下次提前 130ms
+2026-12-26 03:39:47.949 循环交接（第 2 次）：错位 -5ms，下次提前 125ms
+2026-12-26 03:39:48.599 性能：CPU 67.9%，内存 351MB（私有 378MB），句柄 1023
+2026-12-26 03:39:51.947 循环交接（第 3 次）：错位 -4ms，下次提前 122ms
+2026-12-26 03:39:55.932 循环交接（第 4 次）：错位 -8ms，下次提前 114ms
+2026-12-26 03:39:58.590 性能：CPU 65.8%，内存 355MB（私有 375MB），句柄 1022
+2026-12-26 03:39:59.057 截图 D:\a\ai-boot-animations\ai-boot-animations\out\perf\opaque\shot_20.0.png  播放阶段=Revealed 透明度=0.25 样式=0x80000A0 中心点击落到=浮层 hit=overlay
+2026-12-26 03:39:59.973 循环交接（第 5 次）：错位 33ms，下次提前 147ms
+2026-12-26 03:40:08.591 性能：CPU 70.0%，内存 355MB（私有 379MB），句柄 1029
+2026-12-26 03:40:18.591 性能：CPU 64.9%，内存 361MB（私有 377MB），句柄 1019
+2026-12-26 03:40:28.589 性能：CPU 72.3%，内存 362MB（私有 383MB），句柄 1031
+2026-12-26 03:40:28.902 播放结束
+2026-12-26 03:40:28.903 测试结束
+2026-12-26 03:40:31.851 显卡：未识别，不用切换独显
+2026-12-26 03:40:31.899 启动 --settings  版本 1.3.0  程序目录 D:\a\_temp\upd-DeepSeekBootAnimation\inst\DeepSeekBootAnimation\  缩放模式 每块屏单独缩放 V2（之前=0）  显卡渲染等级 2  浮层 hosted
+2026-12-26 03:40:40.985 显卡：未识别，不用切换独显
+2026-12-26 03:40:41.031 启动 --update-selftest D:\a\_temp\upd-DeepSeekBootAnimation\selftest  版本 1.3.0  程序目录 D:\a\_temp\upd-DeepSeekBootAnimation\inst\DeepSeekBootAnimation\  缩放模式 每块屏单独缩放 V2（之前=0）  显卡渲染等级 2  浮层 hosted
+2026-12-26 03:40:41.074 更新自测通过
+2026-12-26 03:40:44.985 显卡：未识别，不用切换独显
+2026-12-26 03:40:45.031 启动 --update-feed D:\a\_temp\upd-DeepSeekBootAnimation\feed-99.0.0.json --update-yes  版本 1.3.0  程序目录 D:\a\_temp\upd-DeepSeekBootAnimation\inst\DeepSeekBootAnimation\  缩放模式 每块屏单独缩放 V2（之前=0）  显卡渲染等级 2  浮层 hosted
+2026-12-26 03:40:47.120 检查更新：有新版本 deepseek-v99.0.0，现在是 1.3.0
+2026-12-26 03:40:47.128 检查更新：用户选择更新到 deepseek-v99.0.0
+2026-12-26 03:40:48.241 检查更新：编译新版本：退出码 0
+d:\a\_temp\upd-DeepSeekBootAnimation\inst\.DeepSeekBootAnimation-update-3ea12d63e4fd4846b1dd515a28b723ec\x\DeepSeekBootAnimation-Windows\src\DeepSeekBootAnimation.cs(633,25): warning CS0649: Field 'DeepSeekBootAnimation.Show.top' is never assigned to, and will always have its default value null
+d:\a\_temp\upd-DeepSeekBootAnimation\inst\.DeepSeekBootAnimation-update-3ea12d63e4fd4846b1dd515a28b723ec\x\DeepSeekBootAnimation-Windows\src\DeepSeekBootAnimation.cs(634,26): warning CS0649: Field 'DeepSeekBootAnimation.Show.topH' is never assigned to, and will always have its default value 
+????:D:\a\_temp\upd-DeepSeekBootAnimation\inst\.DeepSeekBootAnimation-update-3ea12d63e4fd4846b1dd515a28b723ec\stage\DeepSeekBootAnimation.exe
+2026-12-26 03:40:48.359 检查更新：新版本 deepseek-v99.0.0 已编好，退出后换上，重启参数：
+2026-12-26 03:40:48.609 显卡：未识别，不用切换独显
+2026-12-26 03:40:48.654 启动 --updated-to deepseek-v99.0.0  版本 99.0.0  程序目录 D:\a\_temp\upd-DeepSeekBootAnimation\inst\DeepSeekBootAnimation\  缩放模式 每块屏单独缩放 V2（之前=0）  显卡渲染等级 2  浮层 hosted
+2026-12-26 03:40:50.253 检查更新：已更新到 99.0.0
+2026-12-26 03:40:54.716 托盘图标设为常显
+2026-12-26 03:41:01.847 显卡：未识别，不用切换独显
+2026-12-26 03:41:01.890 启动 --update-feed D:\a\_temp\upd-DeepSeekBootAnimation\feed-99.1.0.json --update-yes  版本 99.0.0  程序目录 D:\a\_temp\upd-DeepSeekBootAnimation\inst\DeepSeekBootAnimation\  缩放模式 每块屏单独缩放 V2（之前=0）  显卡渲染等级 2  浮层 hosted
+2026-12-26 03:41:03.987 检查更新：有新版本 deepseek-v99.1.0，现在是 99.0.0
+2026-12-26 03:41:03.992 检查更新：用户选择更新到 deepseek-v99.1.0
+2026-12-26 03:41:04.747 检查更新：编译新版本：退出码 1
+d:\a\_temp\upd-DeepSeekBootAnimation\inst\.DeepSeekBootAnimation-update-676700311a72484b9e5c563e3e418850\x\DeepSeekBootAnimation-Windows\src\DeepSeekBootAnimation.cs(2512,14): error CS1040: Preprocessor directives must appear as the first non-whitespace character on a line
+d:\a\_temp\upd-DeepSeekBootAnimation\inst\.DeepSeekBootAnimation-update-676700311a72484b9e5c563e3e418850\x\DeepSeekBootAnimation-Windows\src\DeepSeekBootAnimation.cs(2512,1): error CS0116: A namespace cannot directly contain members such as fields or methods
+??????? ????
+2026-12-26 03:41:04.755 检查更新：更新失败：新版本编译失败（退出码 1）
+2026-12-26 03:41:04.757 检查更新：更新失败：没能下载或装好新版本，当前版本没有被改动，过一会儿再试试。
+2026-12-26 03:41:11.664 显卡：未识别，不用切换独显
+2026-12-26 03:41:11.708 启动 --update-feed D:\a\_temp\upd-DeepSeekBootAnimation\feed-99.2.0.json --update-yes  版本 99.0.0  程序目录 D:\a\_temp\upd-DeepSeekBootAnimation\inst\DeepSeekBootAnimation\  缩放模式 每块屏单独缩放 V2（之前=0）  显卡渲染等级 2  浮层 hosted
+2026-12-26 03:41:13.804 检查更新：有新版本 deepseek-v99.2.0，现在是 99.0.0
+2026-12-26 03:41:13.809 检查更新：用户选择更新到 deepseek-v99.2.0
+2026-12-26 03:41:13.865 检查更新：更新失败：sha256 是 22161802905960889026c3ffd2d40d7809097475d8354b7569ad3226bd67679c，和发布里的 0000000000000000000000000000000000000000000000000000000000000000 对不上
+2026-12-26 03:41:13.866 检查更新：更新失败：没能下载或装好新版本，当前版本没有被改动，过一会儿再试试。
+2026-12-26 03:41:19.721 显卡：未识别，不用切换独显
+2026-12-26 03:41:19.766 启动 --update-feed D:\a\_temp\upd-DeepSeekBootAnimation\feed-99.3.0.json --update-yes  版本 99.0.0  程序目录 D:\a\_temp\upd-DeepSeekBootAnimation\inst\DeepSeekBootAnimation\  缩放模式 每块屏单独缩放 V2（之前=0）  显卡渲染等级 2  浮层 hosted
+2026-12-26 03:41:21.845 检查更新：最新发布 deepseek-v99.3.0 比 99.0.0 新，但这期间只有别的平台的改动，Windows 不用更新
+2026-12-26 03:41:21.849 检查更新：已经是最新版本：当前版本 99.0.0。新发布的 99.3.0 只更新了 Mac 版，Windows 版不用更新。
+2026-12-26 03:41:26.537 显卡：未识别，不用切换独显
+2026-12-26 03:41:26.580 启动 --update-feed D:\a\_temp\upd-DeepSeekBootAnimation\feed-99.4.0.json --update-yes  版本 99.0.0  程序目录 D:\a\_temp\upd-DeepSeekBootAnimation\inst\DeepSeekBootAnimation\  缩放模式 每块屏单独缩放 V2（之前=0）  显卡渲染等级 2  浮层 hosted
+2026-12-26 03:41:28.673 检查更新：有新版本 deepseek-v99.4.0，现在是 99.0.0
+2026-12-26 03:41:28.678 检查更新：用户选择更新到 deepseek-v99.4.0
+2026-12-26 03:41:29.766 检查更新：编译新版本：退出码 0
+d:\a\_temp\upd-DeepSeekBootAnimation\inst\.DeepSeekBootAnimation-update-b414474c11e94d97881a4019d36482ec\x\DeepSeekBootAnimation-Windows\src\DeepSeekBootAnimation.cs(633,25): warning CS0649: Field 'DeepSeekBootAnimation.Show.top' is never assigned to, and will always have its default value null
+d:\a\_temp\upd-DeepSeekBootAnimation\inst\.DeepSeekBootAnimation-update-b414474c11e94d97881a4019d36482ec\x\DeepSeekBootAnimation-Windows\src\DeepSeekBootAnimation.cs(634,26): warning CS0649: Field 'DeepSeekBootAnimation.Show.topH' is never assigned to, and will always have its default value 
+????:D:\a\_temp\upd-DeepSeekBootAnimation\inst\.DeepSeekBootAnimation-update-b414474c11e94d97881a4019d36482ec\stage\DeepSeekBootAnimation.exe
+2026-12-26 03:41:29.846 检查更新：更新失败：System.IO.IOException: The process cannot access the file 'D:\a\_temp\upd-DeepSeekBootAnimation\inst\DeepSeekBootAnimation\locked [user].txt' because it is being used by another process.
+   at System.IO.__Error.WinIOError(Int32 errorCode, String maybeFullPath)
+   at System.IO.FileStream.Init(String path, FileMode mode, FileAccess access, Int32 rights, Boolean useRights, FileShare share, Int32 bufferSize, FileOptions options, SECURITY_ATTRIBUTES secAttrs, String msgPath, Boolean bFromProxy, Boolean useLongPath, Boolean checkHost)
+   at System.IO.FileStream..ctor(String path, FileMode mode, FileAccess access, FileShare share)
+   at BootAnimationUpdate.UpdateCore.Sha256Of(String file)
+   at BootAnimationUpdate.UpdateTree.Digest(String root)
+   at BootAnimationUpdate.UpdateTree.Prepare()
+   at BootAnimationUpdate.UpdateController.Prepare(ReleaseInfo r, String work, Boolean allowFile)
+   at BootAnimationUpdate.UpdateController.<>c__DisplayClass20.<Install>b__1e()
+2026-12-26 03:41:29.847 检查更新：更新失败：没能下载或装好新版本，当前版本没有被改动，过一会儿再试试。
+2026-12-26 03:41:32.569 显卡：未识别，不用切换独显
+2026-12-26 03:41:32.613 启动 --update-feed D:\a\_temp\upd-DeepSeekBootAnimation\feed-99.4.0.json --update-yes  版本 99.0.0  程序目录 D:\a\_temp\upd-DeepSeekBootAnimation\inst\DeepSeekBootAnimation\  缩放模式 每块屏单独缩放 V2（之前=0）  显卡渲染等级 2  浮层 hosted
+2026-12-26 03:41:34.701 检查更新：有新版本 deepseek-v99.4.0，现在是 99.0.0
+2026-12-26 03:41:34.707 检查更新：用户选择更新到 deepseek-v99.4.0
+2026-12-26 03:41:35.761 检查更新：编译新版本：退出码 0
+d:\a\_temp\upd-DeepSeekBootAnimation\inst\.DeepSeekBootAnimation-update-cd6b746da33e486a81a8345b05d1c1ea\x\DeepSeekBootAnimation-Windows\src\DeepSeekBootAnimation.cs(633,25): warning CS0649: Field 'DeepSeekBootAnimation.Show.top' is never assigned to, and will always have its default value null
+d:\a\_temp\upd-DeepSeekBootAnimation\inst\.DeepSeekBootAnimation-update-cd6b746da33e486a81a8345b05d1c1ea\x\DeepSeekBootAnimation-Windows\src\DeepSeekBootAnimation.cs(634,26): warning CS0649: Field 'DeepSeekBootAnimation.Show.topH' is never assigned to, and will always have its default value 
+????:D:\a\_temp\upd-DeepSeekBootAnimation\inst\.DeepSeekBootAnimation-update-cd6b746da33e486a81a8345b05d1c1ea\stage\DeepSeekBootAnimation.exe
+2026-12-26 03:41:35.878 检查更新：新版本 deepseek-v99.4.0 已编好，退出后换上，重启参数：
+2026-12-26 03:41:36.212 显卡：未识别，不用切换独显
+2026-12-26 03:41:36.255 启动   版本 99.0.0  程序目录 D:\a\_temp\upd-DeepSeekBootAnimation\inst\DeepSeekBootAnimation\  缩放模式 每块屏单独缩放 V2（之前=0）  显卡渲染等级 2  浮层 hosted
+2026-12-26 03:41:36.325 检查更新：更新已回退，当前版本 99.0.0（详情见同目录的 update-log.txt）
+2026-12-26 03:41:38.606 显卡：未识别，不用切换独显
+2026-12-26 03:41:38.647 启动 --update-feed D:\a\_temp\upd-DeepSeekBootAnimation\feed-99.4.0.json --update-yes  版本 99.0.0  程序目录 D:\a\_temp\upd-DeepSeekBootAnimation\inst\DeepSeekBootAnimation\  缩放模式 每块屏单独缩放 V2（之前=0）  显卡渲染等级 2  浮层 hosted
+2026-12-26 03:41:40.736 检查更新：有新版本 deepseek-v99.4.0，现在是 99.0.0
+2026-12-26 03:41:40.742 检查更新：用户选择更新到 deepseek-v99.4.0
+2026-12-26 03:41:41.810 检查更新：编译新版本：退出码 0
+d:\a\_temp\upd-DeepSeekBootAnimation\inst\.DeepSeekBootAnimation-update-9962b4a19b8c421ab5f0945e178fc59f\x\DeepSeekBootAnimation-Windows\src\DeepSeekBootAnimation.cs(633,25): warning CS0649: Field 'DeepSeekBootAnimation.Show.top' is never assigned to, and will always have its default value null
+d:\a\_temp\upd-DeepSeekBootAnimation\inst\.DeepSeekBootAnimation-update-9962b4a19b8c421ab5f0945e178fc59f\x\DeepSeekBootAnimation-Windows\src\DeepSeekBootAnimation.cs(634,26): warning CS0649: Field 'DeepSeekBootAnimation.Show.topH' is never assigned to, and will always have its default value 
+????:D:\a\_temp\upd-DeepSeekBootAnimation\inst\.DeepSeekBootAnimation-update-9962b4a19b8c421ab5f0945e178fc59f\stage\DeepSeekBootAnimation.exe
+2026-12-26 03:41:41.922 检查更新：新版本 deepseek-v99.4.0 已编好，退出后换上，重启参数：
+2026-12-26 03:41:44.724 显卡：未识别，不用切换独显
+2026-12-26 03:41:44.769 启动   版本 99.0.0  程序目录 D:\a\_temp\upd-DeepSeekBootAnimation\inst\DeepSeekBootAnimation\  缩放模式 每块屏单独缩放 V2（之前=0）  显卡渲染等级 2  浮层 hosted
+2026-12-26 03:41:44.843 检查更新：更新已回退，当前版本 99.0.0（详情见同目录的 update-log.txt）
