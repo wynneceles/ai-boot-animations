@@ -2859,7 +2859,9 @@ namespace AIBootAnimations
                 + "  显卡渲染等级 " + (RenderCapability.Tier >> 16) + "  浮层 " + Dev.OverlayMode);
 
             if (Arg("--render-subtitle") != null) { RenderSubtitleTest(); return; }
+#if UPDATE_CI
             if (Arg("--update-selftest") != null) { UpdateSelfTest(Arg("--update-selftest")); return; }
+#endif
             if (Arg("--render-icons") != null) { RenderIcons(Arg("--render-icons")); return; }
             if (Arg("--render-settings") != null) { RenderSettings(Arg("--render-settings")); return; }
             if (Arg("--render-contrast") != null) { RenderContrast(); return; }
@@ -3124,8 +3126,10 @@ namespace AIBootAnimations
                 delegate (bool v) { ReloadSettings(); Settings.AutoCheckUpdates = v; Settings.Save(); },
                 delegate { return ResumeArgs(true); },
                 delegate { Quit(); });
+#if UPDATE_CI
             u.FeedFile = Arg("--update-feed");
             u.AutoYes = Has("--update-yes");
+#endif
             return u;
         }
 
@@ -3543,12 +3547,16 @@ namespace AIBootAnimations
         [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
         static int Run(string[] args)
         {
+            if (args.Length == 1 && (args[0] == "--apply-update" || args[0] == "--recover-update"))
+                return BootAnimationUpdate.UpdateWorker.Run("AIBootAnimations", args[0] == "--apply-update");
             GpuPref.Ensure();               // 要在 WPF 建立显卡渲染之前设好
             bool test = Array.IndexOf(args, "--target-title") >= 0 || Array.IndexOf(args, "--render-subtitle") >= 0
                 || Array.IndexOf(args, "--render-icons") >= 0 || Array.IndexOf(args, "--render-settings") >= 0
                 || Array.IndexOf(args, "--render-contrast") >= 0 || Array.IndexOf(args, "--render-ico") >= 0
-                || Array.IndexOf(args, "--render-traymenu") >= 0 || Array.IndexOf(args, "--bench") >= 0
-                || Array.IndexOf(args, "--update-selftest") >= 0;
+                || Array.IndexOf(args, "--render-traymenu") >= 0 || Array.IndexOf(args, "--bench") >= 0;
+#if UPDATE_CI
+            test = test || Array.IndexOf(args, "--update-selftest") >= 0;
+#endif
             Mutex mutex = null;
             EventWaitHandle showEvent = null;
             int ri = Array.IndexOf(args, "--restart-after");

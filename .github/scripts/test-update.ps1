@@ -1,7 +1,7 @@
 ﻿# CI：托盘「检查更新」的完整流程测试（不连 GitHub，用本地假发布）
 #   装上当前源码 → 自测（版本号/发布说明/zip 越界）→ 做一个版本号 99.0.0 的假新包 → 程序用 --update-feed 读本地发布列表、--update-yes 直接更新
 #   → 核对：exe 换成 99.0.0、还在跑、开机自启没变、设置文件没被覆盖、重启没弹设置窗、临时目录清干净
-#   再测三种不该更新的：新包编译失败（旧版不动）、sha256 对不上、只改了 Mac 的发布
+#   再测编译失败、摘要不符、仅 Mac 发布、文件占用、启动失败和改名间中断恢复
 # 用法：powershell -ExecutionPolicy Bypass -File .github\scripts\test-update.ps1 -App ClaudeBootAnimation -Src claude\windows -Prefix v
 #       四合一加 -Aio，-Src windows-all-in-one
 param([Parameter(Mandatory)][string]$App, [Parameter(Mandatory)][string]$Src, [Parameter(Mandatory)][string]$Prefix, [switch]$Aio)
@@ -56,6 +56,22 @@ if (-not $v0) { Fail 'exe has no FileVersion' }
 $reg0 = (Get-ItemProperty $runKey -Name $App).$App
 Write-Host "Run key: $reg0"
 
+# 正式包不会解析假发布和自动同意参数。只在隔离的 CI 安装目录重新编译测试入口。
+Stop-App
+$builder = if ($Aio) { Join-Path $dest 'build.ps1' } else { Join-Path $Src 'build.ps1' }
+& powershell.exe -NoProfile -ExecutionPolicy Bypass -File $builder -Out $dest -UpdateCI
+if ($LASTEXITCODE) { Fail 'CI build failed' }
+
+# 同一套目录切换代码额外跑纯文件系统断点测试。
+$fw = "$env:WINDIR\Microsoft.NET\Framework64\v4.0.30319"
+$refs = @('System.Core', 'System.Web.Extensions', 'System.IO.Compression', 'System.IO.Compression.FileSystem',
+          'System.Drawing', 'System.Windows.Forms', 'WPF\PresentationFramework', 'WPF\PresentationCore', 'WPF\WindowsBase', 'System.Xaml')
+$refArgs = @($refs | ForEach-Object { "/r:$fw\$_.dll" })
+& "$fw\csc.exe" /nologo /codepage:65001 /target:exe "/out:$root\TreeTests.exe" @refArgs "$Src\src\Updater.cs" "$PSScriptRoot\test-update-tree.cs"
+if ($LASTEXITCODE) { Fail 'tree tests did not compile' }
+& "$root\TreeTests.exe"
+if ($LASTEXITCODE) { Fail 'tree tests failed' }
+
 # ── 2. 自测 ──
 $st = Start-Process $exe -ArgumentList "--update-selftest `"$root\selftest`"" -PassThru -Wait
 $self = LogLines | Where-Object { $_.Contains('更新自测') } | Select-Object -Last 1
@@ -63,7 +79,7 @@ Write-Host "selftest: $self (exit $($st.ExitCode))"
 if ($st.ExitCode -ne 0 -or -not $self -or -not $self.Contains('更新自测通过')) { Fail "selftest: $self" }
 
 # ── 假新包 ──
-function Make-Pkg([string]$ver, [switch]$Broken) {
+function Make-Pkg([string]$ver, [switch]$Broken, [switch]$NoStartup) {
   $stage = Join-Path $root "pkg-$ver"
   $pd = Join-Path $stage "$App-Windows"
   New-Item -ItemType Directory -Force -Path $pd | Out-Null
@@ -72,6 +88,10 @@ function Make-Pkg([string]$ver, [switch]$Broken) {
   $main = Get-ChildItem "$pd\src" -Filter *.cs | Where-Object { $_.Name -ne 'Updater.cs' -and $_.Name -ne 'MakeIcon.cs' } | Select-Object -First 1
   $text = [IO.File]::ReadAllText($main.FullName)
   $text = [regex]::Replace($text, 'public const string Version = "[0-9.]+";', "public const string Version = `"$ver`";")
+  if ($NoStartup) {
+    $text = $text.Replace('GpuPref.Ensure();', 'if (Array.IndexOf(args, "--updated-to") >= 0) return 11; GpuPref.Ensure();')
+    if (-not $text.Contains('return 11; GpuPref.Ensure();')) { Fail 'no early-exit hook' }
+  }
   if ($Broken) { $text += "`nthis is not C# code" }
   [IO.File]::WriteAllText($main.FullName, $text, (New-Object Text.UTF8Encoding($false)))
   $zip = Join-Path $stage "$App-Windows.zip"
@@ -105,7 +125,7 @@ $feed = Write-Feed '99.0.0' $zip "**macOS**`n- mac only line`n`n**Windows**`n- t
 $cfgText = [IO.File]::ReadAllText($cfg)
 $cfgText = [regex]::Replace($cfgText, '"residualAlpha" : [0-9.]+', '"residualAlpha" : 0.33')
 [IO.File]::WriteAllText($cfg, $cfgText, (New-Object Text.UTF8Encoding($false)))
-if ($Aio) { Set-Content (Join-Path $dest 'keep-me.txt') 'user file' }
+Set-Content (Join-Path $dest 'keep-me.txt') 'user file'
 $from = Run-Update $feed
 $t0 = Get-Date; $ok = $false
 while (((Get-Date) - $t0).TotalSeconds -lt 300) {
@@ -124,9 +144,13 @@ if ($starts.Count -eq 0) { Fail 'no startup line from version 99.0.0' }
 if (-not $starts[-1].Contains("--updated-to $Prefix" + '99.0.0')) { Fail "restart args missing --updated-to: $($starts[-1])" }
 if ($starts[-1].Contains('--settings')) { Fail 'settings window was opened after the update' }
 if (-not (Wait-Log $from '已更新到 99.0.0' 20)) { Fail 'new version did not announce the update' }
-$left = @(Get-ChildItem (Split-Path $dest -Parent) -Force -Directory | Where-Object { $_.Name -like ".$App-update-*" })
+$endCleanup = (Get-Date).AddSeconds(20)
+do {
+  $left = @(Get-ChildItem (Split-Path $dest -Parent) -Force -Directory | Where-Object { $_.Name -like ".$App-update-*" })
+  if ($left.Count) { Start-Sleep 1 }
+} while ($left.Count -and (Get-Date) -lt $endCleanup)
 if ($left.Count) { Fail "temp dirs left behind: $($left.Name -join ', ')" }
-if ($Aio -and -not (Test-Path (Join-Path $dest 'keep-me.txt'))) { Fail 'user file in install folder was deleted' }
+if (-not (Test-Path (Join-Path $dest 'keep-me.txt'))) { Fail 'user file in install folder was deleted' }
 Write-Host "OK: updated to 99.0.0, Run key/settings kept, no settings window, temp cleaned"
 
 # ── 4. 新包编译失败：旧版（99.0.0）不动、继续跑 ──
@@ -154,6 +178,50 @@ $from = Run-Update $feed4
 if (-not (Wait-Log $from 'Windows 不用更新' 60)) { Fail 'mac-only release: not recognised as irrelevant' }
 if ((Ver $exe) -ne '99.0.0') { Fail 'mac-only release changed the exe' }
 Write-Host 'OK: mac-only release ignored'
+
+# 7. 文件被独占时，必须在切换前放弃，旧版继续运行。
+$locked = Join-Path $dest 'locked [user].txt'
+[IO.File]::WriteAllText($locked, 'keep')
+$zip5 = Make-Pkg '99.4.0' -NoStartup
+$feed5 = Write-Feed '99.4.0' $zip5 '- startup fails' $null
+$handle = [IO.File]::Open($locked, 'Open', 'ReadWrite', 'None')
+try {
+  $from = Run-Update $feed5
+  if (-not (Wait-Log $from '更新失败' 180)) { Fail 'locked file not detected' }
+  if ((Ver $exe) -ne '99.0.0' -or (Get-ItemProperty $runKey -Name $App).$App -ne $reg0) { Fail 'lock changed active installation' }
+} finally { $handle.Dispose() }
+
+# 8. 新 exe 版本正确但到不了 UI 就绪，必须恢复整个旧目录，不能宣布安装成功。
+$oldHash = (Get-FileHash -LiteralPath $exe).Hash
+function Check-Rollback([int]$from) {
+  if (-not (Wait-Log $from '更新已回退' 180)) { Fail 'no rollback confirmation from previous app' }
+  if ((Get-FileHash -LiteralPath $exe).Hash -ne $oldHash) { Fail 'previous executable not restored' }
+  if ((Get-ItemProperty $runKey -Name $App).$App -ne $reg0) { Fail 'Run not restored' }
+  if ([IO.File]::ReadAllText($locked) -ne 'keep') { Fail 'lost user file' }
+  if (LogLines | Select-Object -Skip $from | Where-Object { $_.Contains('已更新到 99.4.0') }) { Fail 'false success' }
+}
+$from = Run-Update $feed5
+Check-Rollback $from
+
+# 9. 在两次目录改名之间退出助手，按登录项里的实际命令重新运行恢复入口。
+$env:AIBA_CI_INTERRUPT = 'after-backup'
+try { $from = Run-Update $feed5 } finally { Remove-Item Env:AIBA_CI_INTERRUPT }
+$until = (Get-Date).AddSeconds(180)
+do {
+  Start-Sleep 1
+  $entry = (Get-ItemProperty $runKey -Name $App).$App
+  if ($entry -match '^"([^"]+\\recover\.exe)" --recover-update$' -and -not (Test-Path -LiteralPath $dest)) {
+    $helper = $Matches[1]
+    break
+  }
+} while ((Get-Date) -lt $until)
+if (-not $helper -or -not (Test-Path -LiteralPath $helper)) { Fail 'missing recovery entry' }
+if ((Get-FileHash -LiteralPath $helper).Hash -ne $oldHash) { Fail 'foreign helper' }
+Start-Sleep 2
+Start-Process -FilePath $helper -ArgumentList '--recover-update' | Out-Null
+Check-Rollback $from
+Write-Host 'OK: locked file, early exit and interrupted swap'
+
 
 Stop-App
 Dump

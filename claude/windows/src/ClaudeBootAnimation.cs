@@ -2074,7 +2074,9 @@ namespace ClaudeBootAnimation
             }
 
             if (Arg("--render-subtitle") != null) { RenderSubtitleTest(); return; }
+#if UPDATE_CI
             if (Arg("--update-selftest") != null) { UpdateSelfTest(Arg("--update-selftest")); return; }
+#endif
 
             SetupTray();
             if (Has("--settings")) OpenSettings();
@@ -2303,8 +2305,10 @@ namespace ClaudeBootAnimation
                     return "--resume-loop" + (show.Paused ? " --paused" : "");
                 },
                 delegate { if (show != null) show.Teardown(); Quit(); });
+#if UPDATE_CI
             u.FeedFile = Arg("--update-feed");
             u.AutoYes = Has("--update-yes");
+#endif
             return u;
         }
 
@@ -2448,8 +2452,13 @@ namespace ClaudeBootAnimation
         [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
         static int Run(string[] args)
         {
+            if (args.Length == 1 && (args[0] == "--apply-update" || args[0] == "--recover-update"))
+                return BootAnimationUpdate.UpdateWorker.Run("ClaudeBootAnimation", args[0] == "--apply-update");
             GpuPref.Ensure();   // 要在 WPF 建立显卡渲染之前设好
-            bool test = Array.IndexOf(args, "--target-title") >= 0 || Array.IndexOf(args, "--render-subtitle") >= 0 || Array.IndexOf(args, "--update-selftest") >= 0 || Array.IndexOf(args, "--bench") >= 0;
+            bool test = Array.IndexOf(args, "--target-title") >= 0 || Array.IndexOf(args, "--render-subtitle") >= 0 || Array.IndexOf(args, "--bench") >= 0;
+#if UPDATE_CI
+            test = test || Array.IndexOf(args, "--update-selftest") >= 0;
+#endif
             Mutex mutex = null;
             EventWaitHandle showEvent = null;
             int ri = Array.IndexOf(args, "--restart-after");

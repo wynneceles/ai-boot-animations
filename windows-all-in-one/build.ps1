@@ -5,7 +5,7 @@
 #   3. src\app.config → AIBootAnimations.exe.config（打开 WPF 的按屏幕 DPI 缩放）
 # 默认输出到项目根目录：程序运行时从 exe 同目录的 assets\ 读素材
 # 用法：powershell -ExecutionPolicy Bypass -File build.ps1 [-Out 输出目录]
-param([string]$Out = $PSScriptRoot)
+param([string]$Out = $PSScriptRoot, [switch]$UpdateCI)
 $ErrorActionPreference = 'Stop'
 $src = Join-Path $PSScriptRoot 'src'
 
@@ -40,7 +40,7 @@ public static class ShaderBuild {
   if (-not $bytes) { throw "着色器编译失败：$err" }
   [IO.File]::WriteAllBytes($ps, $bytes)
   Write-Host "着色器编译完成：$ps（$($bytes.Length) 字节）"
-} elseif (-not (Test-Path $ps)) {
+} elseif (-not (Test-Path -LiteralPath $ps)) {
   throw '找不到 d3dcompiler_47.dll，也没有编好的 src\ContrastBackground.ps'
 }
 
@@ -61,13 +61,14 @@ $cscArgs = @('/nologo', '/langversion:5', '/target:winexe', '/optimize+', '/code
              "/resource:$src\SettingsView.xaml,SettingsView.xaml",
              "/resource:$ps,ContrastBackground.ps")
 # 程序图标（exe 在资源管理器里显示的图标）。重新生成：AIBootAnimations.exe --render-ico src\app.ico
-if (Test-Path "$src\app.ico") { $cscArgs += "/win32icon:$src\app.ico" }
+if (Test-Path -LiteralPath "$src\app.ico") { $cscArgs += "/win32icon:$src\app.ico" }
 $cscArgs += $refs + @("$src\AIBootAnimations.cs", "$src\Updater.cs")
+if ($UpdateCI) { $cscArgs += '/define:UPDATE_CI' }
 & $csc @cscArgs
 if ($LASTEXITCODE -ne 0) { throw "编译失败" }
 
 # ── 3. 运行配置 ──
-Copy-Item "$src\app.config" (Join-Path $Out 'AIBootAnimations.exe.config') -Force
+Copy-Item -LiteralPath "$src\app.config" (Join-Path $Out 'AIBootAnimations.exe.config') -Force
 
 # 与安装共用 Release 素材清单。已备齐的工作副本可以直接离线构建；
 # 只有缺少播放必需的视频时才调用仅取素材的入口，loop-x2 是可选优化。
@@ -81,8 +82,8 @@ $missing = foreach ($profileKey in $profiles) {
 if ($missing) { & "$PSScriptRoot\install.ps1" -OnlyAssets }
 
 # 输出到别的目录时，把素材和卸载脚本也带过去
-if ((Resolve-Path $Out).Path.TrimEnd('\') -ne (Resolve-Path $PSScriptRoot).Path.TrimEnd('\')) {
-  Copy-Item "$PSScriptRoot\assets" $Out -Recurse -Force
-  Copy-Item "$PSScriptRoot\uninstall.ps1" $Out -Force
+if ((Resolve-Path -LiteralPath $Out).Path.TrimEnd('\') -ne (Resolve-Path -LiteralPath $PSScriptRoot).Path.TrimEnd('\')) {
+  Copy-Item -LiteralPath "$PSScriptRoot\assets" $Out -Recurse -Force
+  Copy-Item -LiteralPath "$PSScriptRoot\uninstall.ps1" $Out -Force
 }
 Write-Host "编译完成：$exe"

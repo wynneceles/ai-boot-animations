@@ -1,14 +1,6 @@
-// 开机动画 Windows 版共用的「检查更新」：看 GitHub Releases 上本产品的最新正式版本，有新版就在托盘图标上加红点、弹一次气泡，
-// 用户点「更新」后：下载 → 核对 sha256 → 检查压缩包路径 → 解压 → 用新包里的 update.ps1 先编译到临时目录（失败的话旧版完全不动）
-// → 小程序自己退出 → update.ps1 换上新版并重新启动（正在显示的背景会接回来，不再弹设置窗口）。
-//
-// 五个 Windows 版（Claude / GPT / Gemini / DeepSeek 单独版和四合一）各放一份完全相同的这个文件，CI 会比对五份是否一致：
-// 改的话五份一起改。用系统自带的 .NET Framework 4.x 编译器编译（C# 5 语法：不用 $""、?.、out var）。
-//
-// 旧版程序会调用新版包里的 update.ps1，所以下面这些一旦发布就不能再改（改了旧版就更新不上来）：
-//   发布资产名 <应用>-Windows.zip、压缩包顶层目录名 <应用>-Windows、
-//   update.ps1 的参数：-Build -Out <目录>（编译出完整的程序目录，成功返回 0）
-//                      -Swap -From <目录> -Target <安装目录> -WaitPid <进程号> -RestartArgs "<参数>"（等旧进程退出，换上新版，重新启动）
+// Windows 托盘更新。新包的 update.ps1 -Build -Out 只负责编译，原程序负责校验、切换和恢复。
+// 五份 Updater.cs 必须一致。兼容 .NET Framework 的 C# 5 编译器。保留发布包名称和目录约定。
+// 更新期间原登录启动项临时指向同卷恢复助手，收到新版就绪回执才提交。
 //
 // Copyright (C) 2026 wynneceles
 // 本程序以 GNU GPL v3 发布，见仓库根目录 LICENSE。
@@ -187,6 +179,7 @@ namespace BootAnimationUpdate
         /// 平台标题：整行是「**macOS**」「**Windows：**」这类粗体，去掉空格和中英文冒号后是平台名才算；别的粗体行（如「**修复**」）不算分段
         static string Header(string t)
         {
+            t = Regex.Replace(t, @"^#{1,6}\s+(.+)$", "**$1**");
             if (!t.StartsWith("**", StringComparison.Ordinal) || t.Length <= 4) return null;
             string tail = t.Replace(" ", "");
             if (!(tail.EndsWith("**", StringComparison.Ordinal) || tail.EndsWith("**:", StringComparison.Ordinal) || tail.EndsWith("**：", StringComparison.Ordinal))) return null;
@@ -216,7 +209,9 @@ namespace BootAnimationUpdate
             string sha = Sha256FromDigest(Str(best.Item2, "digest"));
             if (sha == null) throw new UpdateException(tag + " 的 " + o.AssetName + " 没有 sha256，没法核对");
             string url = Str(best.Item2, "browser_download_url");
-            if (!IsTrustedUrl(url, allowFile)) throw new UpdateException("下载地址不是 GitHub：" + url);
+            string expected = "https://github.com/" + o.Repo + "/releases/download/" + tag + "/" + o.AssetName;
+            if (!IsTrustedUrl(url, allowFile) || (url != expected && !(allowFile && new Uri(url).IsFile)))
+                throw new UpdateException("下载地址与仓库、版本或安装包不符");
             long size = 0; long.TryParse(Str(best.Item2, "size"), NumberStyles.Integer, CultureInfo.InvariantCulture, out size);
             var info = new ReleaseInfo { Tag = tag, Version = best.Item3, AssetUrl = url, AssetSize = size, Sha256 = sha };
             var older = cands.Where(c => Compare(c.Item3, best.Item3) <= 0).ToList();
@@ -246,6 +241,7 @@ namespace BootAnimationUpdate
             for (int page = 1; page <= MaxPages; page++)
             {
                 var req = (HttpWebRequest)WebRequest.Create("https://api.github.com/repos/" + o.Repo + "/releases?per_page=" + PageSize + "&page=" + page);
+                req.AllowAutoRedirect = false;
                 req.Accept = "application/vnd.github+json";
                 req.UserAgent = o.AppName;
                 req.Timeout = 30000; req.ReadWriteTimeout = 30000;
@@ -376,6 +372,7 @@ namespace BootAnimationUpdate
             ok(!IsTrustedUrl("http://github.com/a", false) && !IsTrustedUrl("https://github.com.evil.com/a", false) && !IsTrustedUrl("https://evilgithubusercontent.com/a", false)
                && !IsTrustedUrl("file:///C:/x.zip", false), "不可信地址");
             ok(Sha256FromDigest("sha256:" + new string('a', 64)) != null && Sha256FromDigest("sha1:" + new string('a', 64)) == null && Sha256FromDigest("sha256:xyz") == null, "digest 格式");
+            ok(!WindowsNotes("## macOS\n- Mac", new[] { 1, 0, 0 }).Relevant, "Markdown 平台标题");
             var macOnly = WindowsNotes("**macOS**\n- 只改了 Mac", new[] { 1, 0, 0 });
             ok(!macOnly.Relevant && macOnly.Lines.Count == 0, "只有 macOS 段 → 不用更新");
             var both = WindowsNotes("通用说明段落\n- 通用条目\n\n**macOS**\n- Mac 条目\n\n**Windows：**\n- Win 条目（PR #12，作者 @someone）\n```\nirm x | iex\n```\n**Linux**\n- Linux 条目", new[] { 1, 0, 0 });
@@ -389,7 +386,7 @@ namespace BootAnimationUpdate
             string digest = "sha256:" + new string('b', 64);
             Func<string, bool, bool, string, string, Dictionary<string, object>> rel = (tag, draft, pre, asset, body) => new Dictionary<string, object> {
                 { "tag_name", tag }, { "draft", draft }, { "prerelease", pre }, { "body", body },
-                { "assets", new object[] { new Dictionary<string, object> { { "name", asset }, { "browser_download_url", "https://github.com/x/y/releases/download/" + tag + "/" + asset }, { "size", 123 }, { "digest", digest } } } } };
+                { "assets", new object[] { new Dictionary<string, object> { { "name", asset }, { "browser_download_url", "https://github.com/" + o.Repo + "/releases/download/" + tag + "/" + asset }, { "size", 123 }, { "digest", digest } } } } };
             var list = new List<Dictionary<string, object>> {
                 rel(o.TagPrefix + "1.0.0", false, false, o.AssetName, "**Windows**\n- 一"),
                 rel(o.TagPrefix + "1.2.0", false, false, o.AssetName, "**macOS**\n- 只有 Mac"),
@@ -406,6 +403,10 @@ namespace BootAnimationUpdate
             }
             catch (Exception e) { bad.Add("选最新正式版出错：" + e.Message); }
             try { PickLatest(new List<Dictionary<string, object>> { rel(o.TagPrefix + "1.0.0", false, false, "x.zip", "") }, o, false); bad.Add("没有 Windows 包时应该报错"); }
+            catch (UpdateException) { }
+            var foreign = rel(o.TagPrefix + "2.0.0", false, false, o.AssetName, "- test");
+            ((Dictionary<string, object>)((object[])foreign["assets"])[0])["browser_download_url"] = "https://github.com/other/repo/releases/download/v2.0.0/" + o.AssetName;
+            try { PickLatest(new[] { foreign }, o, false); bad.Add("必须拒绝其他仓库的包"); }
             catch (UpdateException) { }
             // zip 越界路径
             try
@@ -426,6 +427,462 @@ namespace BootAnimationUpdate
             return bad;
         }
     }
+
+    // 文件系统部分不依赖桌面或注册表。状态由同卷改名和只写一次的标记决定，
+    // 即使在两次 Move 之间断电，也不依赖内存中的布尔标记来找回原目录。
+    internal sealed class UpdateTree
+    {
+        internal readonly string Work, Target, Stage, Backup, Failed, Id, App;
+        internal string Exe { get { return Path.Combine(Target, App + ".exe"); } }
+        internal string Helper { get { return Path.Combine(Work, "recover.exe"); } }
+        internal string Marker { get { return ".candidate-" + Id; } }
+
+        internal UpdateTree(string work, string app)
+        {
+            Work = Path.GetFullPath(work);
+            string prefix = "." + app + "-update-";
+            string leaf = Path.GetFileName(Work);
+            Guid id;
+            if (!leaf.StartsWith(prefix, StringComparison.Ordinal) ||
+                !Guid.TryParseExact(leaf.Substring(prefix.Length), "N", out id))
+                throw new IOException("更新目录标识无效");
+            Id = id.ToString("N");
+            App = app;
+            Target = Path.Combine(Path.GetDirectoryName(Work), app);
+            Stage = Path.Combine(Work, "stage");
+            Backup = Path.Combine(Work, "previous");
+            Failed = Path.Combine(Work, "unconfirmed");
+        }
+
+        internal static void CheckPath(string path)
+        {
+            for (var p = new DirectoryInfo(path); p != null; p = p.Parent)
+                CheckEntry(p.FullName);
+        }
+
+        static void CheckEntry(string path)
+        {
+            if ((File.GetAttributes(path) & FileAttributes.ReparsePoint) != 0)
+                throw new IOException("更新路径不能包含链接或联接点：" + path);
+        }
+
+        // 文件和空目录都入清单。不跟随联接点，文件名按实际相对路径比较。
+        static IEnumerable<string> Entries(string root)
+        {
+            CheckEntry(root);
+            foreach (string p in Directory.GetFileSystemEntries(root))
+            {
+                CheckEntry(p);
+                yield return p;
+                if (Directory.Exists(p))
+                    foreach (var child in Entries(p)) yield return child;
+            }
+        }
+
+        internal static string Digest(string root)
+        {
+            var index = new StringBuilder();
+            foreach (string p in Entries(root).OrderBy(x => x, StringComparer.Ordinal))
+            {
+                string key = p.Substring(root.Length + 1);
+                index.Append(key.Length).Append(':').Append(key).Append(':')
+                    .Append(Directory.Exists(p) ? "/" : UpdateCore.Sha256Of(p)).Append('\n');
+            }
+            using (var hash = SHA256.Create())
+                return Convert.ToBase64String(hash.ComputeHash(Encoding.UTF8.GetBytes(index.ToString())));
+        }
+
+        internal void WriteOnce(string key, string value)
+        {
+            string path = Path.Combine(Work, key);
+            string tmp = path + "." + Guid.NewGuid().ToString("N");
+            byte[] bytes = Encoding.UTF8.GetBytes(value);
+            using (var f = new FileStream(tmp, FileMode.CreateNew, FileAccess.Write, FileShare.None))
+            {
+                f.Write(bytes, 0, bytes.Length);
+                f.Flush(true);
+            }
+            File.Move(tmp, path);
+        }
+
+        internal string Read(string key)
+        {
+            string path = Path.Combine(Work, key);
+            CheckEntry(path);
+            return File.ReadAllText(path, Encoding.UTF8);
+        }
+
+        internal bool Has(string key) { return File.Exists(Path.Combine(Work, key)) && Read(key) == Id; }
+        internal void Mark(string key) { WriteOnce(key, Id); }
+        internal void Validate()
+        {
+            CheckPath(Work);
+            if (!Has("owner")) throw new IOException("更新目录不属于本次操作");
+        }
+
+        internal void Prepare()
+        {
+            Validate();
+            CheckPath(Target);
+            CheckPath(Stage);
+            foreach (var p in Entries(Stage)) { } // 复制用户文件之前先排除目录联接
+            if (!File.Exists(Path.Combine(Stage, App + ".exe")) || !File.Exists(Exe))
+                throw new IOException("更新目录不完整");
+            string before = Digest(Target);
+            // 原程序旁的用户文件也要带过去。包内已有的文件以新包为准。
+            foreach (string p in Entries(Target))
+            {
+                string dest = Path.Combine(Stage, p.Substring(Target.Length + 1));
+                if (Directory.Exists(p)) Directory.CreateDirectory(dest);
+                else if (!File.Exists(dest)) File.Copy(p, dest);
+            }
+            using (var f = new FileStream(Path.Combine(Stage, Marker), FileMode.CreateNew))
+            {
+                var bytes = Encoding.ASCII.GetBytes(Id);
+                f.Write(bytes, 0, bytes.Length);
+                f.Flush(true);
+            }
+            WriteOnce("old.sha256", before);
+            WriteOnce("new.sha256", Digest(Stage));
+        }
+
+        internal void Verify(string root, string key)
+        {
+            if (Digest(root) != Read(key)) throw new IOException("更新文件清单不匹配：" + root);
+        }
+
+        internal void SaveOld()
+        {
+            Validate();
+            Verify(Stage, "new.sha256");
+            Verify(Target, "old.sha256");
+            Directory.Move(Target, Backup);
+        }
+
+        internal void Activate()
+        {
+            Validate();
+            if (!Directory.Exists(Backup)) throw new IOException("没有可回退的旧版");
+            Directory.Move(Stage, Target);
+            Verify(Target, "new.sha256");
+        }
+
+        internal void Commit(Func<bool> stillRunning)
+        {
+            Validate();
+            Verify(Target, "new.sha256");
+            Verify(Backup, "old.sha256");
+            if (!stillRunning()) throw new IOException("确认前新版已退出或自启设置已改变");
+            Mark("committed");
+        }
+
+        // 若在提交和恢复 Run 之间断电，先确认落盘的新版完整。
+        // 备份或安装目录身份不明时继续保留现场，不运行未经确认的程序。
+        internal void CheckAfterInterruption()
+        {
+            Validate();
+            if (!Has("committed")) return;
+            if (Directory.Exists(Target) && Digest(Target) == Read("new.sha256")) return;
+            Verify(Backup, "old.sha256");
+            File.Move(Path.Combine(Work, "committed"), Path.Combine(Work, "invalidated"));
+        }
+
+        internal void Restore()
+        {
+            Validate();
+            if (Has("committed")) throw new IOException("已确认的版本不能再次回退");
+            if (Directory.Exists(Backup))
+            {
+                CheckPath(Backup);
+                Verify(Backup, "old.sha256");
+                if (!File.Exists(Path.Combine(Backup, App + ".exe")) ||
+                    UpdateCore.Sha256Of(Path.Combine(Backup, App + ".exe")) != UpdateCore.Sha256Of(Helper))
+                    throw new IOException("旧版程序校验失败，保留备份");
+                if (Directory.Exists(Target))
+                {
+                    CheckPath(Target);
+                    string stamp = Path.Combine(Target, Marker);
+                    CheckEntry(stamp);
+                    if (File.ReadAllText(stamp) != Id) throw new IOException("安装目录已被其他程序替换");
+                    Directory.Move(Target, Failed);
+                }
+                Directory.Move(Backup, Target);
+            }
+            // 也覆盖尚未改名、已回退但还没写回 Run 的两种中断位置。
+            CheckPath(Target);
+            CheckEntry(Exe);
+            if (UpdateCore.Sha256Of(Exe) != UpdateCore.Sha256Of(Helper))
+                throw new IOException("不能确定当前程序是旧版，保留恢复入口");
+        }
+
+        internal void RetireBackup()
+        {
+            Validate();
+            if (!Has("committed")) throw new IOException("新版本还没有确认启动");
+            Verify(Target, "new.sha256");
+            Verify(Backup, "old.sha256");
+            Directory.Delete(Backup, true);
+            File.Delete(Path.Combine(Target, Marker));
+        }
+
+        internal void DiscardPreparation()
+        {
+            Validate();
+            if (File.Exists(Path.Combine(Work, "armed")) || Directory.Exists(Backup) || Directory.Exists(Failed))
+                throw new IOException("正在恢复或仍有备份，拒绝清理");
+            foreach (var p in Entries(Work)) { } // 先检查整棵树，无重解析点再删除
+            Directory.Delete(Work, true);
+        }
+    }
+
+
+    // 只在更新期间把原有 Run 项临时指向安装目录以外的本程序副本。
+    // 下次登录若没有 committed，就恢复旧版。绝不按目录前缀猜测哪些备份能删。
+    internal static class UpdateWorker
+    {
+        const string RunKey = @"Software\Microsoft\Windows\CurrentVersion\Run";
+        const string Trial = "AIBA_UPDATE_TRIAL";
+        const string Reverted = "AIBA_UPDATE_REVERTED";
+        static string Command(UpdateTree t) { return "\"" + t.Helper + "\" --recover-update"; }
+        static string Normal(UpdateTree t) { return "\"" + t.Exe + "\""; }
+
+        internal static void Create(UpdateTree t, string install)
+        {
+            if (!string.Equals(t.Target, install, StringComparison.OrdinalIgnoreCase))
+                throw new IOException("请在标准安装目录内更新");
+            UpdateTree.CheckPath(install);
+            if (Directory.Exists(t.Work) || Command(t).Length >= 260)
+                throw new IOException("无法安全创建更新目录");
+            var user = System.Security.Principal.WindowsIdentity.GetCurrent().User;
+            var acl = new System.Security.AccessControl.DirectorySecurity();
+            acl.SetAccessRuleProtection(true, false);
+            acl.AddAccessRule(new System.Security.AccessControl.FileSystemAccessRule(user,
+                System.Security.AccessControl.FileSystemRights.FullControl,
+                System.Security.AccessControl.InheritanceFlags.ContainerInherit | System.Security.AccessControl.InheritanceFlags.ObjectInherit,
+                System.Security.AccessControl.PropagationFlags.None, System.Security.AccessControl.AccessControlType.Allow));
+            Directory.CreateDirectory(t.Work, acl);
+            UpdateTree.CheckPath(t.Work);
+            if (!Directory.GetAccessControl(t.Work).AreAccessRulesProtected)
+                throw new IOException("更新目录无法设置专用访问权限");
+            t.Mark("owner");
+        }
+
+        static bool Matches(UpdateTree t, string command)
+        {
+            using (var k = Registry.CurrentUser.OpenSubKey(RunKey))
+                return k != null && string.Equals(k.GetValue(t.App) as string, command, StringComparison.OrdinalIgnoreCase);
+        }
+
+        static void ChangeRun(UpdateTree t, string expected, string next)
+        {
+            using (var k = Registry.CurrentUser.OpenSubKey(RunKey, true))
+            {
+                if (k == null || !string.Equals(k.GetValue(t.App) as string, expected, StringComparison.OrdinalIgnoreCase))
+                    throw new IOException("开机自启设置已变化，停止更新");
+                k.SetValue(t.App, next, RegistryValueKind.String);
+                k.Flush();
+            }
+        }
+
+        internal static void Launch(UpdateTree t, string tag, string resume)
+        {
+            t.Validate();
+            File.Copy(t.Exe, t.Helper);
+            t.WriteOnce("tag", tag);
+            t.WriteOnce("resume", resume ?? "");
+            using (var self = Process.GetCurrentProcess())
+            {
+                t.WriteOnce("pid", self.Id.ToString(CultureInfo.InvariantCulture));
+                t.WriteOnce("start", self.StartTime.ToUniversalTime().Ticks.ToString(CultureInfo.InvariantCulture));
+            }
+            t.Mark("armed");
+            try
+            {
+                ChangeRun(t, Normal(t), Command(t));
+                using (var p = Process.Start(new ProcessStartInfo(t.Helper, "--apply-update")
+                    { UseShellExecute = false, WorkingDirectory = t.Work }))
+                {
+                    if (p == null) throw new IOException("无法启动更新助手");
+                }
+            }
+            catch
+            {
+                if (Matches(t, Command(t))) ChangeRun(t, Command(t), Normal(t));
+                if (Matches(t, Normal(t))) File.Delete(Path.Combine(t.Work, "armed"));
+                throw;
+            }
+        }
+
+        static void Log(string app, string message)
+        {
+            try
+            {
+                string dir = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), app);
+                Directory.CreateDirectory(dir);
+                File.AppendAllText(Path.Combine(dir, "update-log.txt"), DateTime.Now.ToString("s") + " " + message + Environment.NewLine);
+            }
+            catch { }
+        }
+
+        static void WaitForOriginal(UpdateTree t)
+        {
+            int id = int.Parse(t.Read("pid"), CultureInfo.InvariantCulture);
+            Process old;
+            try { old = Process.GetProcessById(id); }
+            catch (ArgumentException) { return; }
+            using (old)
+            {
+                try
+                {
+                    if (old.StartTime.ToUniversalTime().Ticks.ToString(CultureInfo.InvariantCulture) != t.Read("start")) return;
+                    if (!string.Equals(old.MainModule.FileName, t.Exe, StringComparison.OrdinalIgnoreCase))
+                        throw new IOException("旧程序路径不符");
+                    if (!old.WaitForExit(20000)) throw new IOException("旧程序仍在运行");
+                }
+                catch (InvalidOperationException) { if (!old.HasExited) throw; }
+            }
+        }
+
+        static Process StartApp(UpdateTree t, bool trial, bool reverted)
+        {
+            string args = trial ? "--updated-to " + t.Read("tag") + " " : "";
+            var psi = new ProcessStartInfo(t.Exe, (args + t.Read("resume")).Trim())
+                { UseShellExecute = false, WorkingDirectory = t.Target };
+            if (trial) psi.EnvironmentVariables[Trial] = t.Id;
+            if (reverted) psi.EnvironmentVariables[Reverted] = t.Id;
+            return Process.Start(psi);
+        }
+
+        internal static void TryNew(UpdateTree t, Func<bool> stillOwner)
+        {
+            using (Process child = StartApp(t, true, false))
+            {
+                try
+                {
+                    var end = Stopwatch.StartNew();
+                    while (end.Elapsed.TotalSeconds < 45)
+                    {
+                        if (child.WaitForExit(150)) throw new IOException("新版启动后提前退出");
+                        if (!t.Has("ready-" + child.Id)) continue;
+                        if (child.WaitForExit(1200)) throw new IOException("新版未能保持运行");
+                        t.Commit(delegate { return stillOwner() && !child.HasExited; });
+                        return;
+                    }
+                    throw new IOException("新版没有报告就绪");
+                }
+                catch
+                {
+                    // 仅使用自己创建的进程句柄，不按 PID 或进程名批量终止。
+                    if (!child.HasExited) { child.Kill(); child.WaitForExit(10000); }
+                    throw;
+                }
+            }
+        }
+
+        internal static int Run(string app, bool apply)
+        {
+            try
+            {
+                var t = new UpdateTree(AppDomain.CurrentDomain.BaseDirectory.TrimEnd('\\'), app);
+                t.Validate();
+                if (!t.Has("armed") || !string.Equals(Process.GetCurrentProcess().MainModule.FileName, t.Helper, StringComparison.OrdinalIgnoreCase))
+                    throw new IOException("恢复入口无效");
+                using (var guard = new FileStream(Path.Combine(t.Work, "lock"), FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None))
+                {
+                    if (!Matches(t, Command(t))) throw new IOException("已取消或已有更新程序在运行");
+                    if (!apply) t.CheckAfterInterruption();
+                    if (apply && !t.Has("committed"))
+                    {
+                        try
+                        {
+                            WaitForOriginal(t);
+                            t.SaveOld();
+#if UPDATE_CI
+                            if (Environment.GetEnvironmentVariable("AIBA_CI_INTERRUPT") == "after-backup") return 77;
+#endif
+                            t.Activate();
+                            TryNew(t, delegate { return Matches(t, Command(t)); });
+                        }
+                        catch (Exception ex) { Log(app, "更新中止：" + ex.Message); }
+                    }
+                    if (t.Has("committed"))
+                    {
+                        ChangeRun(t, Command(t), Normal(t));
+                        if (!apply) using (StartApp(t, false, false)) { }
+                        try { t.RetireBackup(); }
+                        catch (Exception ex) { Log(app, "保留旧版：" + ex.Message); }
+                        Log(app, "新版已就绪，已恢复自启入口");
+                    }
+                    else
+                    {
+                        t.Restore();
+                        ChangeRun(t, Command(t), Normal(t));
+                        using (StartApp(t, false, true)) { }
+                        Log(app, "已回退至旧版，更新记录保留在 " + t.Work);
+                    }
+                }
+                return 0;
+            }
+            catch (Exception ex) { Log(app, "保留恢复现场：" + ex.Message); return 1; }
+        }
+
+        internal static bool WasReverted()
+        {
+            string id = Environment.GetEnvironmentVariable(Reverted);
+            Environment.SetEnvironmentVariable(Reverted, null);
+            return !string.IsNullOrEmpty(id);
+        }
+
+        // 到达 WPF 空闲回调才发送就绪。提交之前不弹成功气泡，不再启动另一次更新。
+        internal static void Ready(UpdateOptions o, string install, string tag, Action confirmed, Action quit)
+        {
+            string id = Environment.GetEnvironmentVariable(Trial);
+            Environment.SetEnvironmentVariable(Trial, null);
+            if (string.IsNullOrEmpty(id)) return;
+            var t = new UpdateTree(Path.Combine(Path.GetDirectoryName(install), "." + o.AppName + "-update-" + id), o.AppName);
+            t.Validate();
+            if (tag != o.TagPrefix + o.Version || tag != t.Read("tag") || !Matches(t, Command(t)) ||
+                !string.Equals(t.Target, install, StringComparison.OrdinalIgnoreCase)) return;
+            var timer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(250) };
+            var elapsed = Stopwatch.StartNew();
+            timer.Tick += delegate
+            {
+                bool committed;
+                try { committed = t.Has("committed"); }
+                catch (Exception ex) { timer.Stop(); if (o.Log != null) o.Log("更新状态读取失败：" + ex.Message); return; }
+                if (committed && Matches(t, Normal(t)))
+                {
+                    timer.Stop();
+                    confirmed();
+                    // 助手退出后只删这次事务的元数据。绝不从这里递归删除目录或备份。
+                    ThreadPool.QueueUserWorkItem(delegate
+                    {
+                        for (int i = 0; i < 30; i++)
+                        {
+                            Thread.Sleep(500);
+                            try
+                            {
+                                t.Validate();
+                                if (Directory.GetDirectories(t.Work).Length != 0) continue;
+                                File.Delete(t.Helper);
+                                foreach (string key in new[] { "armed", "old.sha256", "new.sha256", "tag", "resume", "start",
+                                    "pid", "lock", "ready-" + Process.GetCurrentProcess().Id, "committed", "owner" })
+                                    File.Delete(Path.Combine(t.Work, key));
+                                Directory.Delete(t.Work);
+                                return;
+                            }
+                            catch (IOException) { }
+                            catch { return; }
+                        }
+                    });
+                }
+                else if (elapsed.Elapsed.TotalMinutes > 3 && !committed) { timer.Stop(); quit(); }
+            };
+            t.Mark("ready-" + Process.GetCurrentProcess().Id);
+            timer.Start();
+        }
+    }
+
 
     /// 托盘里的检查更新：菜单项、红点、气泡、确认框、下载安装和重启
     public class UpdateController
@@ -525,13 +982,14 @@ namespace BootAnimationUpdate
 
         public void Refresh()
         {
-            if (autoItem != null) autoItem.Checked = getAuto();
+            bool enabled = getAuto();
+            if (autoItem != null) autoItem.Checked = enabled;
             if (checkItem != null)
             {
                 checkItem.Text = busy ? busyText : available != null ? "更新到 " + available.Display + "…" : "检查更新…";
                 checkItem.Enabled = !busy;
             }
-            SetBadge(available != null);
+            SetBadge(enabled && available != null);
         }
 
         /// 托盘图标右上角加个红点：有新版本可以更新
@@ -572,8 +1030,13 @@ namespace BootAnimationUpdate
         /// 每小时看一次：开着自动检查、而且离上次检查满 24 小时才真的去查。启动 10–60 秒后先看一次（同时装了几个版本时别一起查）
         public void Start(string updatedTo)
         {
-            CleanLeftovers();
-            AnnounceUpdated(updatedTo);
+            if (UpdateWorker.WasReverted()) AnnounceUpdated(null);
+            if (updatedTo != null)
+                ui.BeginInvoke(DispatcherPriority.ApplicationIdle, new Action(delegate
+                {
+                    try { UpdateWorker.Ready(o, InstallDir, updatedTo, delegate { AnnounceUpdated(updatedTo); }, quit); }
+                    catch (Exception ex) { Log("更新就绪确认失败：" + ex.Message); }
+                }));
             timer = new DispatcherTimer { Interval = TimeSpan.FromMinutes(PollIntervalMinutes) };
             timer.Tick += delegate { AutoCheck(); };
             timer.Start();
@@ -582,36 +1045,17 @@ namespace BootAnimationUpdate
             first.Start();
         }
 
-        /// 更新到一半被打断（关机、注销）留下的临时目录：放了 10 分钟以上的就删掉
-        void CleanLeftovers()
-        {
-            try
-            {
-                string parent = Path.GetDirectoryName(InstallDir);
-                if (parent == null) return;
-                foreach (var d in Directory.GetDirectories(parent, "." + o.AppName + "-update-*"))
-                    if ((DateTime.Now - Directory.GetLastWriteTime(d)).TotalMinutes > 10)
-                    {
-                        try { Directory.Delete(d, true); Log("清掉上次没装完的更新目录 " + Path.GetFileName(d)); }
-                        catch (Exception e) { Log("清不掉上次没装完的更新目录 " + Path.GetFileName(d) + "：" + e.Message); }
-                    }
-            }
-            catch { }
-        }
-
-        /// 更新后第一次启动（update.ps1 带着 --updated-to 启动的）：版本对得上就弹气泡说已更新，对不上说明没装上、还是旧版
+        // 只有助手确认提交后才提示成功。回滚时不把版本号相等误当成成功。
         void AnnounceUpdated(string tag)
         {
-            if (tag == null) return;
-            var want = UpdateCore.ReleaseVersion(tag, o.TagPrefix);
-            if (want != null && UpdateCore.Show(want) == o.Version)
+            if (tag != null)
             {
                 Log("已更新到 " + o.Version);
                 tray.ShowBalloonTip(5000, o.DisplayName + " 已更新到 " + o.Version, "新版本已经在运行了。", WF.ToolTipIcon.Info);
             }
             else
             {
-                Log("更新到 " + tag + " 没装上，现在还是 " + o.Version + "（详情见同目录的 update-log.txt）");
+                Log("更新已回退，当前版本 " + o.Version + "（详情见同目录的 update-log.txt）");
                 tray.ShowBalloonTip(5000, o.DisplayName + " 这次没更新成", "还在用 " + o.Version + "，过一会儿可以再试一次。", WF.ToolTipIcon.Warning);
             }
         }
@@ -703,8 +1147,11 @@ namespace BootAnimationUpdate
             var r = available;
             if (!AutoYes)
             {
-                var res = System.Windows.MessageBox.Show(ConfirmText(r), o.DisplayName + " 有新版本 " + r.Display,
-                    System.Windows.MessageBoxButton.YesNo, System.Windows.MessageBoxImage.Question);
+                System.Windows.MessageBoxResult res;
+                SetBusy("等待确认…");
+                try { res = System.Windows.MessageBox.Show(ConfirmText(r), o.DisplayName + " 有新版本 " + r.Display,
+                    System.Windows.MessageBoxButton.YesNo, System.Windows.MessageBoxImage.Question); }
+                finally { SetBusy(null); }
                 if (res != System.Windows.MessageBoxResult.Yes) { Log("用户选择以后再说"); return; }   // 红点和「更新到 …」留着，想更新时直接点
             }
             Log("用户选择更新到 " + r.Tag);
@@ -743,18 +1190,19 @@ namespace BootAnimationUpdate
             bool allowFile = Testing;
             var th = new Thread(delegate ()
             {
-                string err = null, stage = null;
-                try { stage = Prepare(r, work, allowFile); }
+                string err = null;
+                try { Prepare(r, work, allowFile); }
                 catch (Exception e) { err = e is UpdateException ? e.Message : e.ToString(); }
-                ui.BeginInvoke(new Action(delegate { Prepared(r, work, stage, err); }));
+                ui.BeginInvoke(new Action(delegate { Prepared(r, work, err); }));
             }) { IsBackground = true };
             th.Start();
         }
 
-        /// 在后台线程跑：下载 → 核对 → 解压 → 新包的 update.ps1 编译出完整的程序目录 → 核对 exe 版本号。返回编好的目录
-        string Prepare(ReleaseInfo r, string work, bool allowFile)
+        /// 在后台线程跑：下载 → 核对 → 解压 → 新包的 update.ps1 编译出完整的程序目录 → 核对 exe 版本号和必需文件。
+        void Prepare(ReleaseInfo r, string work, bool allowFile)
         {
-            Directory.CreateDirectory(work);
+            var tree = new UpdateTree(work, o.AppName);
+            UpdateWorker.Create(tree, InstallDir);
             string zip = Path.Combine(work, o.AssetName);
             UpdateCore.Download(r.AssetUrl, zip, allowFile, delegate (double p)
             {
@@ -766,43 +1214,62 @@ namespace BootAnimationUpdate
             string x = Path.Combine(work, "x");
             UpdateCore.SafeExtract(zip, x);
             File.Delete(zip);
-            string script = Path.Combine(x, o.PackageDir, "update.ps1");
+            string package = Path.Combine(x, o.PackageDir);
+            string script = Path.Combine(package, "update.ps1");
+            bool aio = o.AppName == "AIBootAnimations";
+            var required = new List<string> { "uninstall.ps1" };
+            if (aio) required.AddRange(new[] { "install.ps1", "build.ps1", "update.ps1", Path.Combine("src", "app.config") });
+            foreach (string profile in aio ? new[] { "claude", "gpt", "antigravity", "deepseek" } : new[] { "" })
+                foreach (string media in new[] { "intro.mp4", "loop.mp4" })
+                    required.Add(Path.Combine("assets", profile, media));
+            foreach (string rel in required)
+                if (!File.Exists(Path.Combine(package, rel)) || new FileInfo(Path.Combine(package, rel)).Length == 0)
+                    throw new UpdateException("更新包缺少 " + rel);
             if (!File.Exists(script)) throw new UpdateException("新版本的安装包里没有 update.ps1");
             string stage = Path.Combine(work, "stage");
             string output;
-            int code = RunPowerShell(script, "-Build -Out " + Quote(stage), 600, out output);
+            string buildArgs = "-Build -Out " + Quote(stage);
+#if UPDATE_CI
+            buildArgs += " -UpdateCI";
+#endif
+            int code = RunPowerShell(script, buildArgs, 600, out output);
             Log("编译新版本：退出码 " + code + (output.Length > 0 ? "\r\n" + output.TrimEnd() : ""));
             if (code != 0) throw new UpdateException("新版本编译失败（退出码 " + code + "）");
             var v = UpdateCore.ExeVersion(Path.Combine(stage, o.AppName + ".exe"));
             if (v == null || UpdateCore.Compare(v, r.Version) != 0)
                 throw new UpdateException("编出来的程序版本是 " + UpdateCore.Show(v) + "，和 " + r.Tag + " 对不上");
-            // 换新版的那一步要用新包里的脚本：先复制到 work 根目录（解压目录换完要删）
-            File.Copy(script, Path.Combine(work, "update.ps1"), true);
-            return stage;
+            foreach (string rel in required)
+                if (UpdateCore.Sha256Of(Path.Combine(package, rel)) != UpdateCore.Sha256Of(Path.Combine(stage, rel)))
+                    throw new UpdateException("暂存文件不完整 " + rel);
+            if (aio && UpdateCore.Sha256Of(Path.Combine(stage, "src", "app.config")) !=
+                UpdateCore.Sha256Of(Path.Combine(stage, o.AppName + ".exe.config")))
+                throw new UpdateException("缺少运行配置");
+            Directory.Delete(x, true);
+            tree.Prepare();
         }
 
-        void Prepared(ReleaseInfo r, string work, string stage, string err)
+        void Prepared(ReleaseInfo r, string work, string err)
         {
+            var tree = new UpdateTree(work, o.AppName);
             if (err != null)
             {
                 SetBusy(null);
-                try { Directory.Delete(work, true); } catch { }
+                try { tree.DiscardPreparation(); } catch (Exception ex) { Log("未清理更新现场：" + ex.Message); }
                 Log("更新失败：" + err);
                 Alert("更新失败", "没能下载或装好新版本，当前版本没有被改动，过一会儿再试试。", true);
                 return;
             }
-            // 交给 update.ps1：等本程序退出 → 换上新版 → 带着这些参数重新启动
-            string restart = ("--updated-to " + r.Tag + " " + (resumeArgs() ?? "")).Trim();
-            string args = "-Swap -From " + Quote(stage) + " -Target " + Quote(InstallDir) + " -WaitPid " + Process.GetCurrentProcess().Id + " -RestartArgs " + Quote(restart);
+            string restart;
             try
             {
-                StartPowerShell(Path.Combine(work, "update.ps1"), args);
+                restart = (resumeArgs() ?? "").Trim();
+                UpdateWorker.Launch(tree, r.Tag, restart);
             }
             catch (Exception e)
             {
                 SetBusy(null);
-                try { Directory.Delete(work, true); } catch { }
-                Log("启动换新版脚本失败：" + e.Message);
+                try { tree.DiscardPreparation(); } catch (Exception ex) { Log("未清理更新现场：" + ex.Message); }
+                Log("启动恢复助手失败：" + e.Message);
                 Alert("更新失败", "没能启动安装步骤，当前版本没有被改动，过一会儿再试试。", true);
                 return;
             }
@@ -816,15 +1283,10 @@ namespace BootAnimationUpdate
 
         static ProcessStartInfo PsInfo(string script, string args)
         {
-            return new ProcessStartInfo("powershell.exe", "-NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File " + Quote(script) + " " + args)
+            return new ProcessStartInfo(Path.Combine(Environment.SystemDirectory, @"WindowsPowerShell\v1.0\powershell.exe"), "-NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File " + Quote(script) + " " + args)
             {
                 UseShellExecute = false, CreateNoWindow = true, WorkingDirectory = Path.GetTempPath()
             };
-        }
-
-        static void StartPowerShell(string script, string args)
-        {
-            using (Process.Start(PsInfo(script, args))) { }
         }
 
         static int RunPowerShell(string script, string args, int timeoutSec, out string output)
