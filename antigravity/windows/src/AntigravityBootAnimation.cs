@@ -669,6 +669,7 @@ namespace AntigravityBootAnimation
         DispatcherTimer tick;
         int currentSub = -1;
         bool introGone, hidden;
+        long moonWipeStart = -1;
         Native.RECT lastRect;
 
         // 整窗透明度的渐变
@@ -1471,6 +1472,7 @@ namespace AntigravityBootAnimation
                 if (phase == Phase.Intro) Reveal(false); else Finish(false);
                 return;
             }
+            if (moon) Log.W("[moon-loop]");
             Log.W("开屏放完，接循环段");
             EnsureLoops();
             loopA.Play();
@@ -1524,6 +1526,7 @@ namespace AntigravityBootAnimation
                 // 月下舞剑的 H.264 没有透明轨，按 60fps 原片第 361–390 帧的斜光位置揭幕。
                 if (moon && introPrimed && t >= 361.0 / 60)
                 {
+                    if (moonWipeStart < 0) moonWipeStart = clock.ElapsedMilliseconds;
                     double progress = Math.Min(1, (t * 60 - 361) / 29);
                     double edge = -.125 + 1.25 * (progress < .5 ? 4 * Math.Pow(progress, 3) : 1 - Math.Pow(2 - 2 * progress, 3) / 2);
                     var start = new System.Windows.Point(edge - .035, .5);
@@ -1535,6 +1538,11 @@ namespace AntigravityBootAnimation
                     && !isStatic && !(config.StaticBackground && StillUsable(moon))) EnsureLoops();
                 if (introPrimed && phase == Phase.Intro && t >= (moon ? 361.0 / 60 : config.FadeStartSeconds)) Reveal(false); // 正式起播前不透出（fadeStartSeconds 设成 0 也不会卡在预热）
                 if (introPrimed) UpdateSubtitle(t);
+                // WPF 的 MediaEnded 可能比画面晚数秒。最后一帧已全透明，直接交接；
+                // 解码器停在末帧之前时，从斜光起点最多等 800ms。
+                if (moon && phase == Phase.Revealed && moonWipeStart >= 0 &&
+                    (t >= 390.0 / 60 || clock.ElapsedMilliseconds - moonWipeStart >= 800))
+                    IntroEnded();
             }
             if (waitFrame)
             {

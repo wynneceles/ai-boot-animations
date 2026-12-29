@@ -24,19 +24,21 @@ if ($Prepare) {
 }
 $name = if ($Aio) { 'AIBootAnimations' } else { 'AntigravityBootAnimation' }
 $exe = if ($Aio) { "$pwd\windows-all-in-one\$name.exe" } else { "$pwd\build\$name.exe" }
-$opts = if ($Aio) { '--profile antigravity --switch-loop-at 10,15' } else { '' }
+$opts = if ($Aio) { '--profile antigravity --switch-loop-at 13,19' } else { '' }
 $log = "$env:LOCALAPPDATA\$name\log.txt"
 $before = @(Get-Content $log -Encoding UTF8 -ErrorAction SilentlyContinue).Count
 $np = Start-Process notepad -WindowStyle Maximized -PassThru
 try {
   Start-Sleep 3
-  $app = Start-Process $exe -PassThru -ArgumentList "--target-title Notepad $opts --play intro --anim moon --exit-after 21 --shot-at 2,6,6.3,7.5,12,18 --shot-dir `"$pwd\out\moon`""
+  $app = Start-Process $exe -PassThru -ArgumentList "--target-title Notepad $opts --play intro --anim moon --exit-after 25 --shot-at 4,6.3,7.5,12,16,23 --shot-dir `"$pwd\out\moon`""
   if (-not $app.WaitForExit(60000)) { $app.Kill(); throw 'moon timed out' }
   if ($app.ExitCode -ne 0) { throw "moon exited with $($app.ExitCode)" }
 } finally { $np | Stop-Process -Force -ErrorAction SilentlyContinue }
 $new = @(Get-Content $log -Encoding UTF8 | Select-Object -Skip $before)
-foreach ($file in 'intro_moon.mp4','loop_moon-x2.mp4') {
+$new | ForEach-Object { Write-Host $_ }
+foreach ($file in 'intro_moon.mp4','loop_moon-x2.mp4','[moon-loop]') {
   if (-not ($new | Where-Object { $_.Contains($file) })) { throw "missing $file in log" }
 }
 if (@(Get-ChildItem out\moon -Filter *.png).Count -ne 6) { throw 'moon screenshots missing' }
+if ($Aio -and @($new | Where-Object { $_.Contains('[loop-switch-intro]') }).Count) { throw 'moon intro still active during loop test' }
 if ($Aio -and @($new | Where-Object { $_.Contains('[loop-fade-done]') }).Count -ne 2) { throw 'expected two moon crossfades' }
