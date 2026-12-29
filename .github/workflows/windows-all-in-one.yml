@@ -52,6 +52,8 @@ jobs:
             }
           }
           Get-ChildItem windows-all-in-one\assets -Recurse -Filter *.mp4 | Format-Table FullName, Length
+      - name: 准备月下舞剑素材并检查自定义素材库
+        run: powershell -NoProfile -ExecutionPolicy Bypass -File .github\scripts\check-moon.ps1 -Aio -Prepare
       - name: 媒体组件（服务器版 Windows 默认没装）
         continue-on-error: true
         run: Install-WindowsFeature Server-Media-Foundation | Format-List
@@ -106,6 +108,8 @@ jobs:
           $hits = @($new | Where-Object { $_.Contains(' hit=') })
           if ($hits.Count -eq 0) { throw "no snapshot hit-test lines" }
           if ($hits | Where-Object { -not $_.Contains('hit=target') }) { throw "click does not pass through to the target window" }
+      - name: 月下舞剑开屏和赏月循环、双剑互切
+        run: powershell -NoProfile -ExecutionPolicy Bypass -File .github\scripts\check-moon.ps1 -Aio
       - name: GPT 拔剑开屏 + 开着循环背景换样式（塔罗 → 拔剑 → 塔罗，0.5 秒叠化）
         run: |
           function Text([int[]]$cp) { -join ($cp | ForEach-Object { [char]$_ }) }

@@ -45,6 +45,8 @@ cd ai-boot-animations/antigravity
 
 ### Windows
 
+右键托盘四芒星，可分别选择开屏和循环款式，下次播放生效。「月下舞剑」开屏是带原声的舞剑，循环是静音赏月，静态背景使用赏月首帧。「双剑」使用新版循环。
+
 需要 **Windows 10 / 11**。打开「PowerShell」（开始菜单搜索 PowerShell），粘贴这一行，回车：
 
 ```powershell
@@ -53,7 +55,7 @@ cd ai-boot-animations/antigravity
 
 打不开 raw.githubusercontent.com 的话，把网址换成 `https://cdn.jsdelivr.net/gh/wynneceles/ai-boot-animations@main/antigravity/windows/web-install.ps1`。
 
-会下载约 49MB，用 Windows 自带的编译器现场编译（不用装任何 SDK），装到**剩余空间最大的非系统盘**（例如 `D:\AIBootAnimations\AntigravityBootAnimation`，只有 C 盘时才装 C 盘；想自己指定位置，先运行 `$env:AGBA_DIR='E:\某个文件夹'` 再粘贴安装命令），右下角托盘出现蓝紫色四芒星图标并弹出设置窗口。打开 Antigravity（窗口进程 `Antigravity.exe`）时自动播放。和 Claude、GPT 版可以同时装。卸载：托盘四芒星图标右键 →「卸载 Gemini 开机动画…」。
+会下载约 77MB，用 Windows 自带的编译器现场编译（不用装任何 SDK），装到**剩余空间最大的非系统盘**（例如 `D:\AIBootAnimations\AntigravityBootAnimation`，只有 C 盘时才装 C 盘；想自己指定位置，先运行 `$env:AGBA_DIR='E:\某个文件夹'` 再粘贴安装命令），右下角托盘出现蓝紫色四芒星图标并弹出设置窗口。打开 Antigravity（窗口进程 `Antigravity.exe`）时自动播放。和 Claude、GPT 版可以同时装。卸载：托盘四芒星图标右键 →「卸载 Gemini 开机动画…」。
 
 设置文件：`%APPDATA%\AntigravityBootAnimation\config.json`；日志：`%LOCALAPPDATA%\AntigravityBootAnimation\log.txt`。
 

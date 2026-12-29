@@ -27,6 +27,8 @@ jobs:
           ffmpeg -v error -y -i antigravity\assets\loop.mp4 -c:v libx264 -preset veryfast -crf 23 -pix_fmt yuv420p -an antigravity\windows\assets\loop.mp4
           ffmpeg -v error -y -stream_loop 1 -i antigravity\assets\loop.mp4 -c:v libx264 -preset veryfast -crf 23 -pix_fmt yuv420p -an antigravity\windows\assets\loop-x2.mp4
           Get-ChildItem antigravity\windows\assets
+      - name: 准备月下舞剑素材
+        run: powershell -NoProfile -ExecutionPolicy Bypass -File .github\scripts\check-moon.ps1 -Prepare
       - name: 媒体组件（服务器版 Windows 默认没装）
         continue-on-error: true
         run: |
@@ -69,6 +71,8 @@ jobs:
           Write-Host "install/uninstall OK: $dir (old C: copy removed)"
       - name: 准备输出目录
         run: New-Item -ItemType Directory -Force out | Out-Null
+      - name: 月下舞剑开屏和赏月循环
+        run: powershell -NoProfile -ExecutionPolicy Bypass -File .github\scripts\check-moon.ps1
       - name: 对着记事本播放开屏（完整）
         run: |
           $np = Start-Process notepad -WindowStyle Maximized -PassThru
@@ -217,8 +221,13 @@ jobs:
           New-Item -ItemType Directory -Force out | Out-Null
           Copy-Item "$env:LOCALAPPDATA\AntigravityBootAnimation\log.txt" out\ -ErrorAction SilentlyContinue
           Get-Content out\log.txt -ErrorAction SilentlyContinue
+      - uses: actions/upload-artifact@v4
+        if: always() && github.ref != 'refs/heads/main'
+        with:
+          name: gemini-windows
+          path: out
       - name: 截图压成小 JPG，推到 ci-results 分支
-        if: always()
+        if: always() && github.ref == 'refs/heads/main'
         run: |
           Add-Type -AssemblyName System.Drawing
           $codec = [Drawing.Imaging.ImageCodecInfo]::GetImageEncoders() | Where-Object { $_.MimeType -eq 'image/jpeg' }

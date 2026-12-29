@@ -2,7 +2,7 @@
 
 ## 音效
 
-开屏里的两个音效来自 Freesound，都是 **CC0 1.0（公共领域）**，作者无需署名，这里仍列出以表感谢。混音时按画面动作对齐，并调整了音量和均衡。
+双剑开屏里的两个音效来自 Freesound，都是 **CC0 1.0（公共领域）**，作者无需署名，这里仍列出以表感谢。混音时按画面动作对齐，并调整了音量和均衡。
 
 | 素材 | 用在哪 | 链接 |
 |---|---|---|
@@ -16,3 +16,7 @@
 ---
 
 The two sound effects are from Freesound under CC0 1.0. The two English voice lines were generated with ElevenLabs using the author's own designed voice.
+
+## 月下舞剑 / Moonlit Sword Dance
+
+睁眼和笑声取自舞剑原片。转场与剑光使用 Freesound 的 [Whoosh Magic Sparkle](https://freesound.org/s/877981/) 和 [unsheath_sword](https://freesound.org/s/107589/)（CC0），另有拭剑声。

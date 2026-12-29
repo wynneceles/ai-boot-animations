@@ -20,6 +20,8 @@ class LibraryChecks
         {
             Library.Load(dir, Warn);
             Check(Library.Items.Count == 0, "empty library");
+            Check(Library.Name("月下舞剑.mp4") == "月下舞剑 (2)", "reserved moon title");
+            Check(Library.Name("双剑.mp4") == "双剑 (2)", "reserved twin title");
             var movie = new MediaClip { Id = Guid.NewGuid().ToString("N"), Title = "新视频", Extension = ".mov", Seconds = 1.2, Aspect = .6 };
             var image = new MediaClip { Id = Guid.NewGuid().ToString("N"), Title = "照片", Extension = ".png", Aspect = 3 };
             foreach (var c in new[] { movie, image })

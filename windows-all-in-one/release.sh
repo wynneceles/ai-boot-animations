@@ -40,6 +40,7 @@ for k in claude gpt antigravity deepseek; do
     touch -t "$(date -v-1M +%Y%m%d%H%M.%S)" "$d/intro_sword.mp4" "$d/loop_sword.mp4"
     touch "$d/intro_sword-last.png" "$d/loop_sword-x2.mp4"
   fi
+  if [[ $k == antigravity ]]; then zsh "$ROOT/antigravity/windows/moon.sh" "$d"; fi
   echo "$k 素材好了"
 done
 ditto -c -k --norsrc --noextattr --keepParent "$OUT" build/AIBootAnimations-Windows.zip

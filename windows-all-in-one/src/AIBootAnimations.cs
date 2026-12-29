@@ -95,6 +95,9 @@ namespace AIBootAnimations
         /// 这一套的素材在不在（塔罗是原版，总在）
         public bool AnimAvailable(string k, bool loop)
         {
+            if (k == "moon")
+                return HasAnim(k) && (loop ? File.Exists(Path.Combine(AssetsDir, "loop_moon.mp4")) ||
+                    File.Exists(Path.Combine(AssetsDir, "loop_moon-x2.mp4")) : File.Exists(Path.Combine(AssetsDir, "intro_moon.mp4")));
             if (k != "sword") return true;
             if (!HasAnim("sword")) return false;
             Func<string, bool> has = delegate (string f) { return File.Exists(Path.Combine(AssetsDir, f)); };
@@ -172,6 +175,7 @@ namespace AIBootAnimations
                         new Subtitle("Where twin stars align, my blades carve a new horizon.", 2.68, 6.86),
                         new Subtitle("Ready to rewrite the universe?", 8.00, 10.20),
                     },
+                    AnimKeys = new[] { "tarot", "moon" }, AnimTitles = new[] { "双剑", "月下舞剑" },
                     DrawIcon = Icons.Gemini
                 },
                 new Profile
@@ -387,12 +391,12 @@ namespace AIBootAnimations
         public bool ContrastOn = true;        // 循环背景去背景 + 调色；false = 原版的普通半透明
         public bool ContrastLight = true;     // true 按浅色界面调色，false 按深色界面调色
         // 用哪套动画（ConfigFor 已经按素材在不在核对过；没有就退回第一套）
-        public bool Sword, LoopSword;
+        public bool Sword, LoopSword, Moon, LoopMoon;
         internal MediaClip Opening, Background;
         internal string ActiveKey(bool loop)
         {
             var clip = loop ? Background : Opening;
-            return clip != null ? clip.Id : (loop ? LoopSword : Sword) ? "sword" : "tarot";
+            return clip != null ? clip.Id : (loop ? LoopMoon : Moon) ? "moon" : (loop ? LoopSword : Sword) ? "sword" : "tarot";
         }
         public string IntroFile = "intro.mp4", StillFile = "intro-last.png";
     }
@@ -456,19 +460,21 @@ namespace AIBootAnimations
             var opening = Library.Get(a.CustomIntro, false);
             var background = Library.Get(a.CustomLoop, true);
             bool photo = background != null && background.Image;
+            bool moon = opening == null && a.Animation == "moon" && p.AnimAvailable("moon", false);
+            bool loopMoon = background == null && a.LoopAnimation == "moon" && p.AnimAvailable("moon", true);
             bool sword = opening == null && a.Animation == "sword" && p.AnimAvailable("sword", false);
             bool loopSword = background == null && a.LoopAnimation == "sword" && p.AnimAvailable("sword", true);
             return new Config
             {
-                Opening = opening, Background = background, Sword = sword, LoopSword = loopSword,
-                IntroFile = opening != null ? opening.FileName : sword ? "intro_sword.mp4" : "intro.mp4", StillFile = photo ? background.Poster : opening != null ? opening.Poster : sword ? "intro_sword-last.png" : "intro-last.png",
+                Opening = opening, Background = background, Sword = sword, LoopSword = loopSword, Moon = moon, LoopMoon = loopMoon,
+                IntroFile = opening != null ? opening.FileName : moon ? "intro_moon.mp4" : sword ? "intro_sword.mp4" : "intro.mp4", StillFile = photo ? background.Poster : opening != null ? opening.Poster : moon ? "intro_moon-last.png" : sword ? "intro_sword-last.png" : "intro-last.png",
                 PlayIntro = a.PlayIntro ?? PlayIntro, LoopBackground = a.LoopBackground ?? LoopBackground,
                 StaticBackground = photo || (a.StaticBackground ?? StaticBackground),
                 ResidualAlpha = a.ResidualAlpha ?? ResidualAlpha, IntroVolume = a.IntroVolume ?? IntroVolume,
-                FadeStartSeconds = opening != null ? Math.Max(.1, opening.Seconds - .8) : sword ? a.SwordFadeStartSeconds : a.FadeStartSeconds,
-                FadeDurationSeconds = opening != null ? .8 : sword ? a.SwordFadeDurationSeconds : a.FadeDurationSeconds,
+                FadeStartSeconds = opening != null ? Math.Max(.1, opening.Seconds - .8) : moon ? 361.0 / 60 : sword ? a.SwordFadeStartSeconds : a.FadeStartSeconds,
+                FadeDurationSeconds = opening != null ? .8 : moon ? .5 : sword ? a.SwordFadeDurationSeconds : a.FadeDurationSeconds,
                 ShowSubtitles = a.ShowSubtitles, SubtitleFadeSeconds = a.SubtitleFadeSeconds, SubtitleWidthRatio = a.SubtitleWidthRatio,
-                Subtitles = opening != null ? new List<Subtitle>() : sword ? a.SwordSubtitles : a.Subtitles,
+                Subtitles = opening != null || moon ? new List<Subtitle>() : sword ? a.SwordSubtitles : a.Subtitles,
                 ContrastOn = ContrastMode != "off",
                 ContrastLight = true,
             };
@@ -565,7 +571,7 @@ namespace AIBootAnimations
         static string Anim(Dictionary<string, object> d, string k, string def)
         {
             string v = S(d, k, def);
-            return v == "tarot" || v == "sword" ? v : def;
+            return v == "tarot" || v == "sword" || v == "moon" ? v : def;
         }
 
         static List<Subtitle> Subs(Dictionary<string, object> d, string k, List<Subtitle> def)
@@ -1209,7 +1215,7 @@ namespace AIBootAnimations
         bool overlapLoop;
         string loopFile = "loop.mp4";
         // 这一场用哪套动画：开屏开场就定了（中途换只影响下次，Apply 换进来的新设置里开屏那几项不用）；循环可以中途换（SwitchLoop）
-        readonly bool sword;
+        readonly bool sword, moon;
         readonly string introFile, introPoster;
         string stillFile;
         readonly MediaClip opening;
@@ -1218,13 +1224,15 @@ namespace AIBootAnimations
         internal bool Uses(string id) { return used.Contains(id); }
         readonly double introFadeStart, introFadeDuration;
         readonly List<Subtitle> introSubs;
-        bool loopSword;
+        bool loopSword, loopMoon;
         bool styleRetire;            // 这次撤旧画面是换循环样式：新画面走 0.5 秒就开始 0.5 秒叠化
         long styleReadyMs = -1;      // 换样式的新播放器打开（停在第一帧可画）的时间；暂停中叠化按它计时
         MediaElement fadingOut;      // 正在淡出的旧画面（淡完才释放；中途又换样式 / 收场时直接释放）
         bool loopStale;              // 静态背景期间换了循环样式，还没关掉的旧播放器是旧样式
         bool alphaEaseIn;            // 拔剑版透出：先慢后快（跟着剑光）
         MediaElement handFrom, handTo; DateTime handT0;
+        bool correctedHandoff;
+        MediaElement delayedLoop;
         double handLead;                      // 新播放器起步慢多少秒，下次提前这么多开播（自动学）
         int handoffs;
 
@@ -1283,7 +1291,7 @@ namespace AIBootAnimations
                 loopFile = background.FileName; overlapLoop = false;
                 return;
             }
-            string b = loopSword ? "loop_sword" : "loop";
+            string b = loopMoon ? "loop_moon" : loopSword ? "loop_sword" : "loop";
             string x2 = Asset(b + "-x2.mp4"), single = Asset(b + ".mp4");
             overlapLoop = !ForceLegacyLoop && File.Exists(x2)
                 && !(File.Exists(single) && File.GetLastWriteTimeUtc(single) > File.GetLastWriteTimeUtc(x2).AddSeconds(2));
@@ -1297,8 +1305,8 @@ namespace AIBootAnimations
             opening = c.Opening; background = c.Background;
             if (opening != null) used.Add(opening.Id);
             if (background != null) used.Add(background.Id);
-            introPoster = opening != null ? opening.Poster : c.Sword ? "intro_sword-last.png" : "intro-last.png";
-            sword = c.Sword; introFile = c.IntroFile; stillFile = c.StillFile; loopSword = c.LoopSword;
+            introPoster = opening != null ? opening.Poster : c.Moon ? "intro_moon-last.png" : c.Sword ? "intro_sword-last.png" : "intro-last.png";
+            moon = c.Moon; loopMoon = c.LoopMoon; sword = c.Sword; introFile = c.IntroFile; stillFile = c.StillFile; loopSword = c.LoopSword;
             introFadeStart = c.FadeStartSeconds; introFadeDuration = c.FadeDurationSeconds; introSubs = c.Subtitles;
             disp = Dispatcher.CurrentDispatcher;
 
@@ -1825,6 +1833,7 @@ namespace AIBootAnimations
         {
             var m = s as MediaElement;
             if (m == null || m != activeLoop || paused || phase == Phase.Done || phase == Phase.Ending) return; // 已经换下去的、或已经重建掉的旧播放器，不理它
+            delayedLoop = null;
             SwapLoop(m, OtherLoop(m));
         }
 
@@ -1889,6 +1898,7 @@ namespace AIBootAnimations
         {
             if (m == null) return;
             // 切静态背景可能取消淡出动画，不能只靠 Completed 清理引用。
+            if (m == delayedLoop) { delayedLoop = null; }
             if (m == fadingOut) fadingOut = null;
             // 接循环时重建或切换样式，开屏也会经 retiring / fadingOut 走到这里。
             if (m == intro)
@@ -1977,6 +1987,9 @@ namespace AIBootAnimations
             if (handTo == null)
             {
                 if (pos < 0.05 || pos < half - handLead) return;
+                if (cur == delayedLoop) return;
+                delayedLoop = null;
+                correctedHandoff = false;
                 var next = OtherLoop(cur);
                 next.Position = TimeSpan.Zero;
                 next.Play();
@@ -1986,11 +1999,28 @@ namespace AIBootAnimations
 
             // 新的走过 0.8 秒（画面肯定已经稳了），旧的还在第二遍里，此时两边画面相同，换上去看不出来。
             // 新的一直没走起来就不换，旧的放到头会走「放完再接」的老路，那时新的已经在放了
+            if (correctedHandoff && (DateTime.Now - handT0).TotalSeconds < .35) return;
             double toPos = handTo.Position.TotalSeconds;
             if (toPos < 0.8) return;
             double fromPos = handFrom.Position.TotalSeconds;
             double offset = (fromPos - half) - toPos;   // 正数 = 新的比旧的慢
-            handLead = Math.Max(0, Math.Min(0.5, handLead + offset));
+            if (!correctedHandoff) handLead = Math.Max(0, Math.Min(0.5, handLead + offset));
+            // 恢复后解码慢，先在下层追齐。仍错位就让当前播放器播完第二遍，走正常片尾交接。
+            if (Math.Abs(offset) > .12)
+            {
+                if (!correctedHandoff && dur - fromPos > .9 && fromPos >= half)
+                {
+                    correctedHandoff = true;
+                    handT0 = DateTime.Now;
+                    handTo.Position = TimeSpan.FromSeconds(fromPos - half);
+                    return;
+                }
+                handTo.Pause(); handTo.Position = TimeSpan.Zero;
+                delayedLoop = handFrom;
+                handFrom = handTo = null;
+                L("接缝仍未对齐，保留当前画面到片尾");
+                return;
+            }
             var from = handFrom; var to = handTo;
             handFrom = null; handTo = null;
             Promote(from, to);
@@ -2124,9 +2154,9 @@ namespace AIBootAnimations
         /// 换循环样式（托盘 / 设置窗口里换了）：正在放循环背景就马上叠化过去。新播放器在下面先放，
         /// 走过 0.5 秒（刚开头那零点几秒可能黑一两帧）后旧画面 0.5 秒淡出（同 Mac 版和 AI Wallpaper 的叠化）。
         /// 开屏还盖着时直接换掉看不见的循环播放器；静态背景盖着时只记下，关掉静态背景后用新样式
-        void SwitchLoop(bool toSword, MediaClip next)
+        void SwitchLoop(bool toSword, bool toMoon, MediaClip next)
         {
-            if (toSword == loopSword && background == next) return;
+            if (toSword == loopSword && toMoon == loopMoon && background == next) return;
             background = next;
             if (next != null) used.Add(next.Id);
             stillFile = next != null && next.Image ? next.Poster : introPoster;
@@ -2135,7 +2165,7 @@ namespace AIBootAnimations
                 var frame = LoadStill();
                 if (frame != null) still.Source = frame;
             }
-            loopSword = toSword;
+            loopSword = toSword; loopMoon = toMoon;
             DropFailRebuild();   // 旧播放器报错排着的重建作废：马上就换成新的了（唤醒类的保留）
             PickLoopFile();
             if (phase == Phase.Done || phase == Phase.Ending) return;
@@ -2331,6 +2361,15 @@ namespace AIBootAnimations
             if (!introGone && intro != null)
             {
                 double t = intro.Position.TotalSeconds;
+                // 月下舞剑的 H.264 没有透明轨，按 60fps 原片第 361–390 帧的斜光位置揭幕。
+                if (moon && introPrimed && t >= 361.0 / 60)
+                {
+                    double progress = Math.Min(1, (t * 60 - 361) / 29);
+                    double edge = -.125 + 1.25 * (progress < .5 ? 4 * Math.Pow(progress, 3) : 1 - Math.Pow(2 - 2 * progress, 3) / 2);
+                    var start = new System.Windows.Point(edge - .035, .5);
+                    intro.OpacityMask = new LinearGradientBrush(Colors.Transparent, Colors.Black, start,
+                        new System.Windows.Point(start.X + .047, start.Y - .0074));
+                }
                 // 开屏放稳了再建循环播放器；开着静态背景（图能用）就不建，开屏放完直接定格
                 if (loopA == null && introPrimed && t >= LoopCreateAfterSec && config.LoopBackground && (phase == Phase.Intro || phase == Phase.Revealed)
                     && !isStatic && !(config.StaticBackground && StillUsable())) EnsureLoops();
@@ -2604,7 +2643,7 @@ namespace AIBootAnimations
             if (!KeepsBackground(config))
             {
                 L("进入循环帧，循环背景已关，淡出");
-                if (swordEase || opening != null) Finish(false, introFadeDuration, swordEase); else Finish(false);
+                if (swordEase || moon || opening != null) Finish(false, introFadeDuration, swordEase); else Finish(false);
                 return;
             }
             L("进入循环帧，透出界面");
@@ -2656,7 +2695,7 @@ namespace AIBootAnimations
         {
             config = c;
             if (phase == Phase.Ending || phase == Phase.Done) return;
-            SwitchLoop(c.LoopSword, c.Background); // 换循环样式：正在放就马上叠化过去（开屏样式只影响下次）
+            SwitchLoop(c.LoopSword, c.LoopMoon, c.Background); // 换循环样式：正在放就马上叠化过去（开屏样式只影响下次）
             if (surfaceMode != SurfaceMode())
             {
                 CloseSurface();
@@ -3761,7 +3800,7 @@ namespace AIBootAnimations
         {
             Log.W("[" + p.AppName + "] " + (loop ? "循环背景" : "开屏动画") + "选了 " + key);
             var clip = Library.Get(key, loop);
-            if (clip == null && key != "tarot" && key != "sword") return;
+            if (clip == null && key != "tarot" && !p.HasAnim(key)) return;
             ChangeApp(p, delegate (AppSettings x)
             {
                 if (loop)
@@ -3895,7 +3934,7 @@ namespace AIBootAnimations
                 {
                     switches.RemoveAt(0);
                     var a = Settings.Of(p);
-                    a.LoopAnimation = a.LoopAnimation == "sword" ? "tarot" : "sword";
+                    a.LoopAnimation = a.LoopAnimation != "tarot" ? "tarot" : p.HasAnim("moon") ? "moon" : "sword";
                     Log.W("测试：切到 " + a.LoopAnimation);
                     if (show != null) show.Apply(Settings.ConfigFor(p));
                 }

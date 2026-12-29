@@ -51,7 +51,7 @@ namespace AIBootAnimations
         {
             string name = new string(Path.GetFileNameWithoutExtension(file).Where(c => !char.IsControl(c)).Take(44).ToArray()).Trim();
             if (name.Length == 0) name = "自定义";
-            var titles = new HashSet<string>(Items.Select(i => i.Title)) { "原版", "龙娘拔剑", "龙娘塔罗" };
+            var titles = new HashSet<string>(Items.Select(i => i.Title)) { "原版", "双剑", "月下舞剑", "龙娘拔剑", "龙娘塔罗" };
             string result = name;
             for (int n = 2; titles.Contains(result); n++) result = name + " (" + n + ")";
             return result;

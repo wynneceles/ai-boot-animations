@@ -48,6 +48,7 @@ namespace AntigravityBootAnimation
         public double FadeDurationSeconds = 1.2; // 从不透明淡到半透明用多久
         public double ResidualAlpha = 0.25;      // 循环背景不透明度
         public double IntroVolume = 1.0;         // 开屏音量（再乘系统音量）
+        public bool MoonIntro, MoonLoop;
         public bool ShowSubtitles = false;      // 成片已经烧录了字幕，程序不再另画
         public double SubtitleFadeSeconds = 0.5;
         public double SubtitleWidthRatio = 0.6;  // 第一句字幕约占窗口宽度的比例
@@ -81,6 +82,8 @@ namespace AntigravityBootAnimation
                     if (d != null)
                     {
                         c.PlayIntro = B(d, "playIntro", c.PlayIntro);
+                        c.MoonIntro = B(d, "moonIntro", false);
+                        c.MoonLoop = B(d, "moonLoop", false);
                         c.LoopBackground = B(d, "loopBackground", c.LoopBackground);
                         c.StaticBackground = B(d, "staticBackground", c.StaticBackground);
                         c.FadeStartSeconds = D(d, "fadeStartSeconds", c.FadeStartSeconds);
@@ -127,6 +130,8 @@ namespace AntigravityBootAnimation
                 sb.Append("  \"loopBackground\" : " + L(LoopBackground) + ",\n");
                 sb.Append("  \"playIntro\" : " + L(PlayIntro) + ",\n");
                 sb.Append("  \"residualAlpha\" : " + N(ResidualAlpha) + ",\n");
+                sb.Append("  \"moonIntro\" : " + L(MoonIntro) + ",\n");
+                sb.Append("  \"moonLoop\" : " + L(MoonLoop) + ",\n");
                 sb.Append("  \"showSubtitles\" : " + L(ShowSubtitles) + ",\n");
                 sb.Append("  \"staticBackground\" : " + L(StaticBackground) + ",\n");
                 sb.Append("  \"subtitleFadeSeconds\" : " + N(SubtitleFadeSeconds) + ",\n");
@@ -637,6 +642,8 @@ namespace AntigravityBootAnimation
         public static bool ForceLegacyLoop;   // 测试用：--legacy-loop 强制老办法
         bool overlapLoop;
         string loopFile = "loop.mp4";
+        readonly bool moon;
+        static bool HasMoon(Config c) { return c.MoonIntro && File.Exists(Asset("intro_moon.mp4")); }
         MediaElement handFrom, handTo; DateTime handT0;
         double handLead;                      // 新播放器起步慢多少秒，下次提前这么多开播（自动学）
         int handoffs;
@@ -693,18 +700,21 @@ namespace AntigravityBootAnimation
             grid = new Grid { Background = withIntro ? Brushes.Black : Brushes.Transparent, ClipToBounds = true };
             // 有 loop-x2.mp4（循环段连放两遍）就用「重叠交接」；
             // 用户放了自己的 loop.mp4（比 loop-x2.mp4 新）或只有 loop.mp4，就用老办法，免得换的视频被无视
-            string x2 = Asset("loop-x2.mp4"), single = Asset("loop.mp4");
+            moon = HasMoon(c);
+            if (moon && withIntro) Log.W("intro_moon.mp4");
+            string stem = c.MoonLoop && File.Exists(Asset("loop_moon.mp4")) ? "loop_moon" : "loop";
+            string x2 = Asset(stem + "-x2.mp4"), single = Asset(stem + ".mp4");
             overlapLoop = !ForceLegacyLoop && File.Exists(x2)
                 && !(File.Exists(single) && File.GetLastWriteTimeUtc(single) > File.GetLastWriteTimeUtc(x2).AddSeconds(2));
-            loopFile = overlapLoop ? "loop-x2.mp4" : "loop.mp4";
-            Log.W(overlapLoop ? "循环段：重叠交接（loop-x2.mp4）" : "循环段：放完再接（loop.mp4）");
+            loopFile = stem + (overlapLoop ? "-x2.mp4" : ".mp4");
+            Log.W((overlapLoop ? "循环段：重叠交接（" : "循环段：放完再接（") + loopFile + "）");
             // 直接开背景 + 静态背景：根本不建循环播放器，直接盖最后一帧
             BitmapSource startStill = !withIntro && config.StaticBackground ? LoadStill() : null;
             if (startStill == null && !withIntro) CreateLoops(); // 有开屏时循环播放器等开屏放稳了再建（EnsureLoops）
 
             if (withIntro)
             {
-                intro = MakePlayer("intro.mp4", false);
+                intro = MakePlayer(moon ? "intro_moon.mp4" : "intro.mp4", false);
                 intro.Volume = config.IntroVolume;
                 intro.IsMuted = true; intro.ScrubbingEnabled = true; // 先静音打开、停在第一帧（StartIntro 再出声）
                 intro.MediaOpened += delegate
@@ -978,9 +988,9 @@ namespace AntigravityBootAnimation
         }
 
         /// 开着静态背景且最后一帧图能用（真解一次，成功的记住）。用来决定：要不要建循环播放器、关了循环背景时还留不留背景
-        static bool StillUsable()
+        static bool StillUsable(bool moon)
         {
-            string png = Asset("intro-last.png"), mp4 = Asset("intro.mp4");
+            string png = Asset(moon ? "intro_moon-last.png" : "intro-last.png"), mp4 = Asset(moon ? "intro_moon.mp4" : "intro.mp4");
             try
             {
                 if (!File.Exists(png) || (File.Exists(mp4) && File.GetLastWriteTimeUtc(mp4) > File.GetLastWriteTimeUtc(png).AddSeconds(2))) return false;
@@ -1013,7 +1023,7 @@ namespace AntigravityBootAnimation
         static readonly Dictionary<string, DateTime> stillChecked = new Dictionary<string, DateTime>(); // MinValue = 解成功；其余 = 上次失败时间
 
         /// 开屏之后还留不留背景：开着循环背景，或者开着静态背景且图能用（#关了循环、只开静态背景的人以前开屏完就什么都没了）
-        public static bool KeepsBackground(Config c) { return c.LoopBackground || (c.StaticBackground && StillUsable()); }
+        public static bool KeepsBackground(Config c) { return c.LoopBackground || (c.StaticBackground && StillUsable(HasMoon(c))); }
 
         // ── 静态背景 ──
 
@@ -1021,7 +1031,7 @@ namespace AntigravityBootAnimation
         /// 用户换了自己的 intro.mp4（比图片新）就不用这张图，免得停在对不上的画面上，照常放循环
         BitmapSource LoadStill()
         {
-            string png = Asset("intro-last.png"), mp4 = Asset("intro.mp4");
+            string png = Asset(moon ? "intro_moon-last.png" : "intro-last.png"), mp4 = Asset(moon ? "intro_moon.mp4" : "intro.mp4");
             string why = null;
             try
             {
@@ -1511,10 +1521,19 @@ namespace AntigravityBootAnimation
             if (!introGone && intro != null)
             {
                 double t = intro.Position.TotalSeconds;
+                // 月下舞剑的 H.264 没有透明轨，按 60fps 原片第 361–390 帧的斜光位置揭幕。
+                if (moon && introPrimed && t >= 361.0 / 60)
+                {
+                    double progress = Math.Min(1, (t * 60 - 361) / 29);
+                    double edge = -.125 + 1.25 * (progress < .5 ? 4 * Math.Pow(progress, 3) : 1 - Math.Pow(2 - 2 * progress, 3) / 2);
+                    var start = new System.Windows.Point(edge - .035, .5);
+                    intro.OpacityMask = new LinearGradientBrush(Colors.Transparent, Colors.Black, start,
+                        new System.Windows.Point(start.X + .047, start.Y - .0074));
+                }
                 // 开屏放稳了再建循环播放器；开着静态背景（图能用）就不建，开屏放完直接定格
                 if (loopA == null && introPrimed && t >= LoopCreateAfterSec && config.LoopBackground && (phase == Phase.Intro || phase == Phase.Revealed)
-                    && !isStatic && !(config.StaticBackground && StillUsable())) EnsureLoops();
-                if (introPrimed && phase == Phase.Intro && t >= config.FadeStartSeconds) Reveal(false); // 正式起播前不透出（fadeStartSeconds 设成 0 也不会卡在预热）
+                    && !isStatic && !(config.StaticBackground && StillUsable(moon))) EnsureLoops();
+                if (introPrimed && phase == Phase.Intro && t >= (moon ? 361.0 / 60 : config.FadeStartSeconds)) Reveal(false); // 正式起播前不透出（fadeStartSeconds 设成 0 也不会卡在预热）
                 if (introPrimed) UpdateSubtitle(t);
             }
             if (waitFrame)
@@ -1761,7 +1780,7 @@ namespace AntigravityBootAnimation
         // 字幕：按播放时间算透明度，入场、出场各渐变 SubtitleFadeSeconds
         void UpdateSubtitle(double t)
         {
-            if (sub == null || !config.ShowSubtitles) return;
+            if (moon || sub == null || !config.ShowSubtitles) return;
             double fade = Math.Max(0.01, config.SubtitleFadeSeconds);
             int idx = -1;
             for (int i = 0; i < config.Subtitles.Count; i++)
@@ -1800,7 +1819,7 @@ namespace AntigravityBootAnimation
                 Finish(false); return;
             }
             Log.W("进入循环帧，透出界面");
-            RampAlpha(config.ResidualAlpha, quick ? 0.9 : config.FadeDurationSeconds, null);
+            RampAlpha(config.ResidualAlpha, quick ? 0.9 : moon ? .5 : config.FadeDurationSeconds, null);
         }
 
         /// 点「跳过」：开着循环背景就淡出开屏、接到循环段，否则整个关掉
@@ -2340,6 +2359,21 @@ namespace AntigravityBootAnimation
             staticItem = new WF.ToolStripMenuItem("背景停在开屏最后一帧");
             staticItem.Click += delegate { Update(delegate (Config c) { c.StaticBackground = !c.StaticBackground; }, null); };
             m.Items.Add(introItem); m.Items.Add(loopItem); m.Items.Add(staticItem);
+            foreach (bool loop in new[] { false, true })
+            {
+                var choice = new WF.ToolStripMenuItem(loop ? "循环款式（下次播放）" : "开屏款式（下次播放）");
+                var original = new WF.ToolStripMenuItem("双剑");
+                var moonItem = new WF.ToolStripMenuItem("月下舞剑");
+                choice.DropDownItems.Add(original); choice.DropDownItems.Add(moonItem);
+                original.Click += delegate { Update(delegate(Config c) { if (loop) c.MoonLoop = false; else c.MoonIntro = false; }, null); };
+                moonItem.Click += delegate { Update(delegate(Config c) { if (loop) c.MoonLoop = true; else c.MoonIntro = true; }, null); };
+                choice.DropDownOpening += delegate {
+                    moonItem.Enabled = File.Exists(Path.Combine(AssetsDir, loop ? "loop_moon.mp4" : "intro_moon.mp4"));
+                    moonItem.Checked = moonItem.Enabled && (loop ? Config.MoonLoop : Config.MoonIntro);
+                    original.Checked = !moonItem.Checked;
+                };
+                m.Items.Add(choice);
+            }
             m.Items.Add(new WF.ToolStripSeparator());
 
             alphaLabel = new WF.ToolStripLabel("背景不透明度");
@@ -2444,6 +2478,7 @@ namespace AntigravityBootAnimation
         // ── 测试 ──
         void RunTest()
         {
+            if (Arg("--anim") == "moon") Config.MoonIntro = Config.MoonLoop = true;
             string mode = Arg("--play") ?? "intro";
             double exitAfter = double.Parse(Arg("--exit-after") ?? "30", CultureInfo.InvariantCulture);
             string shotDir = Arg("--shot-dir");

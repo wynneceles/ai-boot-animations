@@ -28,6 +28,7 @@ ffmpeg -v error -y -ss "$(awk -v d="$VDUR" 'BEGIN { print (d > 1 ? d - 1 : 0) }'
 ffmpeg -v error -y -i assets/loop.mp4 -c:v libx264 -preset slow -crf 20 -pix_fmt yuv420p -movflags +faststart -an "$WOUT/assets/loop.mp4"
 # 循环段连放两遍编成一个文件：Windows 版靠两半画面相同做「重叠交接」，接缝不闪（要比 loop.mp4 后生成，程序按修改时间判断用哪个）
 ffmpeg -v error -y -stream_loop 1 -i assets/loop.mp4 -c:v libx264 -preset slow -crf 20 -pix_fmt yuv420p -movflags +faststart -an "$WOUT/assets/loop-x2.mp4"
+zsh windows/moon.sh "$WOUT/assets"
 ditto -c -k --norsrc --noextattr --keepParent "$WOUT" build/AntigravityBootAnimation-Windows.zip
 echo "压缩包：build/AntigravityBootAnimation-Windows.zip（$(du -h build/AntigravityBootAnimation-Windows.zip | cut -f1)）"
 

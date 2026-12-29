@@ -45,6 +45,8 @@ Requires no Accessibility, Screen Recording, or other system permissions, and ne
 
 ### Windows
 
+Right-click the tray star to choose the intro and loop independently for the next playback. Moonlit Sword Dance pairs a voiced intro with a silent moonlit loop. Its still background uses the first frame of the loop. Twin Blades also includes an updated loop.
+
 Requires **Windows 10 / 11**. Open PowerShell (search for PowerShell in the Start menu), paste this line, and press Enter:
 
 ```powershell
@@ -53,7 +55,7 @@ Requires **Windows 10 / 11**. Open PowerShell (search for PowerShell in the Star
 
 If `raw.githubusercontent.com` is unreachable, replace the URL with `https://cdn.jsdelivr.net/gh/wynneceles/ai-boot-animations@main/antigravity/windows/web-install.ps1`.
 
-It downloads about 49 MB, compiles locally with Windows' built-in compiler (no SDK needed), and installs to **the non-system drive with the most free space** (e.g. `D:\AIBootAnimations\AntigravityBootAnimation`; it only falls back to C: if C: is the only drive. To pick a custom path, run `$env:AGBA_DIR='E:\SomeFolder'` first, then paste the install command). Once done, a blue-purple four-pointed star icon appears in the bottom-right system tray and the settings window opens. It plays automatically whenever Antigravity (`Antigravity.exe`) opens. Can be installed alongside the Claude and GPT editions. Uninstall: right-click the tray four-pointed star icon → Uninstall Gemini Boot Animation… (「卸载 Gemini 开机动画…」).
+It downloads about 77 MB, compiles locally with Windows' built-in compiler (no SDK needed), and installs to **the non-system drive with the most free space** (e.g. `D:\AIBootAnimations\AntigravityBootAnimation`; it only falls back to C: if C: is the only drive. To pick a custom path, run `$env:AGBA_DIR='E:\SomeFolder'` first, then paste the install command). Once done, a blue-purple four-pointed star icon appears in the bottom-right system tray and the settings window opens. It plays automatically whenever Antigravity (`Antigravity.exe`) opens. Can be installed alongside the Claude and GPT editions. Uninstall: right-click the tray four-pointed star icon → Uninstall Gemini Boot Animation… (「卸载 Gemini 开机动画…」).
 
 Config file: `%APPDATA%\AntigravityBootAnimation\config.json`; log: `%LOCALAPPDATA%\AntigravityBootAnimation\log.txt`.
 
