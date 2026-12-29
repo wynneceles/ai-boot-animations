@@ -61,7 +61,7 @@ $cscArgs = @('/nologo', '/langversion:5', '/target:winexe', '/optimize+', '/code
              "/resource:$ps,ContrastBackground.ps")
 # 程序图标（exe 在资源管理器里显示的图标）。重新生成：AIBootAnimations.exe --render-ico src\app.ico
 if (Test-Path "$src\app.ico") { $cscArgs += "/win32icon:$src\app.ico" }
-$cscArgs += $refs + @("$src\AIBootAnimations.cs")
+$cscArgs += $refs + @("$src\AIBootAnimations.cs", "$src\MediaLibrary.cs", "$src\MediaImport.cs")
 & $csc @cscArgs
 if ($LASTEXITCODE -ne 0) { throw "编译失败" }
 

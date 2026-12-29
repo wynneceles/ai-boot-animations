@@ -388,6 +388,12 @@ namespace AIBootAnimations
         public bool ContrastLight = true;     // true 按浅色界面调色，false 按深色界面调色
         // 用哪套动画（ConfigFor 已经按素材在不在核对过；没有就退回第一套）
         public bool Sword, LoopSword;
+        internal MediaClip Opening, Background;
+        internal string ActiveKey(bool loop)
+        {
+            var clip = loop ? Background : Opening;
+            return clip != null ? clip.Id : (loop ? LoopSword : Sword) ? "sword" : "tarot";
+        }
         public string IntroFile = "intro.mp4", StillFile = "intro-last.png";
     }
 
@@ -404,8 +410,9 @@ namespace AIBootAnimations
         // 托盘二级菜单里单独给这个应用调的值；null = 跟着「启动设置」里的总设置走
         public bool? PlayIntro, LoopBackground, StaticBackground;
         public double? ResidualAlpha, IntroVolume;
-        // 开屏 / 循环各用哪套动画（只有 AnimKeys 不为空的应用才有意义）
+        // 内置选择独立保留，移除自定义素材时恢复。
         public string Animation = "tarot", LoopAnimation = "tarot";
+        public string CustomIntro, CustomLoop;
         public double SwordFadeStartSeconds, SwordFadeDurationSeconds;
         public List<Subtitle> SwordSubtitles = new List<Subtitle>();
 
@@ -446,19 +453,22 @@ namespace AIBootAnimations
         {
             var a = Of(p);
             // 选了拔剑但素材不在（换了自己的动画、或老安装包）：整套按塔罗来
-            bool sword = a.Animation == "sword" && p.AnimAvailable("sword", false);
-            bool loopSword = a.LoopAnimation == "sword" && p.AnimAvailable("sword", true);
+            var opening = Library.Get(a.CustomIntro, false);
+            var background = Library.Get(a.CustomLoop, true);
+            bool photo = background != null && background.Image;
+            bool sword = opening == null && a.Animation == "sword" && p.AnimAvailable("sword", false);
+            bool loopSword = background == null && a.LoopAnimation == "sword" && p.AnimAvailable("sword", true);
             return new Config
             {
-                Sword = sword, LoopSword = loopSword,
-                IntroFile = sword ? "intro_sword.mp4" : "intro.mp4", StillFile = sword ? "intro_sword-last.png" : "intro-last.png",
+                Opening = opening, Background = background, Sword = sword, LoopSword = loopSword,
+                IntroFile = opening != null ? opening.FileName : sword ? "intro_sword.mp4" : "intro.mp4", StillFile = photo ? background.Poster : opening != null ? opening.Poster : sword ? "intro_sword-last.png" : "intro-last.png",
                 PlayIntro = a.PlayIntro ?? PlayIntro, LoopBackground = a.LoopBackground ?? LoopBackground,
-                StaticBackground = a.StaticBackground ?? StaticBackground,
+                StaticBackground = photo || (a.StaticBackground ?? StaticBackground),
                 ResidualAlpha = a.ResidualAlpha ?? ResidualAlpha, IntroVolume = a.IntroVolume ?? IntroVolume,
-                FadeStartSeconds = sword ? a.SwordFadeStartSeconds : a.FadeStartSeconds,
-                FadeDurationSeconds = sword ? a.SwordFadeDurationSeconds : a.FadeDurationSeconds,
+                FadeStartSeconds = opening != null ? Math.Max(.1, opening.Seconds - .8) : sword ? a.SwordFadeStartSeconds : a.FadeStartSeconds,
+                FadeDurationSeconds = opening != null ? .8 : sword ? a.SwordFadeDurationSeconds : a.FadeDurationSeconds,
                 ShowSubtitles = a.ShowSubtitles, SubtitleFadeSeconds = a.SubtitleFadeSeconds, SubtitleWidthRatio = a.SubtitleWidthRatio,
-                Subtitles = sword ? a.SwordSubtitles : a.Subtitles,
+                Subtitles = opening != null ? new List<Subtitle>() : sword ? a.SwordSubtitles : a.Subtitles,
                 ContrastOn = ContrastMode != "off",
                 ContrastLight = true,
             };
@@ -541,6 +551,8 @@ namespace AIBootAnimations
             a.SubtitleFadeSeconds = D(d, "subtitleFadeSeconds", a.SubtitleFadeSeconds);
             a.SubtitleWidthRatio = D(d, "subtitleWidthRatio", a.SubtitleWidthRatio);
             a.Subtitles = Subs(d, "subtitles", a.Subtitles);
+            a.CustomIntro = S(d, "customIntro", null);
+            a.CustomLoop = S(d, "customLoop", null);
             a.Animation = Anim(d, "animation", a.Animation);
             a.LoopAnimation = Anim(d, "loopAnimation", a.Animation); // 没有这一项：循环跟开屏同一套
             // 手改坏了（负数、NaN、Infinity、太大）就用默认值：Infinity 会让淡出永远走不完
@@ -657,6 +669,8 @@ namespace AIBootAnimations
                     sb.Append("      \"subtitleFadeSeconds\" : " + N(a.SubtitleFadeSeconds) + ",\n");
                     sb.Append("      \"subtitleWidthRatio\" : " + N(a.SubtitleWidthRatio) + ",\n");
                     AppendSubs(sb, js, "subtitles", a.Subtitles);
+                    if (a.CustomIntro != null) sb.Append(",\n      \"customIntro\" : " + js.Serialize(a.CustomIntro));
+                    if (a.CustomLoop != null) sb.Append(",\n      \"customLoop\" : " + js.Serialize(a.CustomLoop));
                     if (p.AnimKeys != null)
                     {
                         sb.Append(",\n");
@@ -1196,7 +1210,12 @@ namespace AIBootAnimations
         string loopFile = "loop.mp4";
         // 这一场用哪套动画：开屏开场就定了（中途换只影响下次，Apply 换进来的新设置里开屏那几项不用）；循环可以中途换（SwitchLoop）
         readonly bool sword;
-        readonly string introFile, stillFile;
+        readonly string introFile, introPoster;
+        string stillFile;
+        readonly MediaClip opening;
+        MediaClip background;
+        readonly HashSet<string> used = new HashSet<string>();
+        internal bool Uses(string id) { return used.Contains(id); }
         readonly double introFadeStart, introFadeDuration;
         readonly List<Subtitle> introSubs;
         bool loopSword;
@@ -1259,6 +1278,11 @@ namespace AIBootAnimations
         /// 用户放了自己的 loop.mp4（比 loop-x2.mp4 新）或只有 loop.mp4，就用老办法，免得换的视频被无视。拔剑那套是 loop_sword(-x2).mp4
         void PickLoopFile()
         {
+            if (background != null && !background.Image)
+            {
+                loopFile = background.FileName; overlapLoop = false;
+                return;
+            }
             string b = loopSword ? "loop_sword" : "loop";
             string x2 = Asset(b + "-x2.mp4"), single = Asset(b + ".mp4");
             overlapLoop = !ForceLegacyLoop && File.Exists(x2)
@@ -1270,6 +1294,10 @@ namespace AIBootAnimations
         public Show(Profile p, Target t, Config c, bool withIntro, Action onDone)
         {
             profile = p; Target = t; config = c; this.onDone = onDone;
+            opening = c.Opening; background = c.Background;
+            if (opening != null) used.Add(opening.Id);
+            if (background != null) used.Add(background.Id);
+            introPoster = opening != null ? opening.Poster : c.Sword ? "intro_sword-last.png" : "intro-last.png";
             sword = c.Sword; introFile = c.IntroFile; stillFile = c.StillFile; loopSword = c.LoopSword;
             introFadeStart = c.FadeStartSeconds; introFadeDuration = c.FadeDurationSeconds; introSubs = c.Subtitles;
             disp = Dispatcher.CurrentDispatcher;
@@ -1546,6 +1574,17 @@ namespace AIBootAnimations
                 Stretch = Stretch.UniformToFill, IsMuted = muted, ScrubbingEnabled = muted,
                 Source = new Uri(Asset(file), UriKind.Absolute)
             };
+            var clip = muted ? background : opening;
+            if (clip != null && !clip.Image)
+            {
+                m.Stretch = Stretch.Fill;
+                m.SizeChanged += delegate
+                {
+                    if (m.ActualWidth <= 0 || m.ActualHeight <= 0) return;
+                    var r = clip.Frame(m.ActualWidth, m.ActualHeight);
+                    m.RenderTransform = new MatrixTransform(r[2] / m.ActualWidth, 0, 0, r[3] / m.ActualHeight, r[0], r[1]);
+                };
+            }
             if (muted)
             {
                 // 预先停在第一帧，轮到它时立刻接上，不会黑一下
@@ -1609,7 +1648,7 @@ namespace AIBootAnimations
         }
 
         /// 开着静态背景且最后一帧图能用（真解一次，成功的记住）。用来决定：要不要建循环播放器、关了循环背景时还留不留背景
-        bool StillUsable() { return StillUsable(profile.AssetsDir, stillFile, introFile); }
+        bool StillUsable() { return StillUsable(profile.AssetsDir, stillFile, background != null && background.Image ? stillFile : introFile); }
         public static bool StillUsable(string dir, string pngName, string mp4Name)
         {
             string png = Path.Combine(dir, pngName), mp4 = Path.Combine(dir, mp4Name);
@@ -1646,7 +1685,7 @@ namespace AIBootAnimations
 
         /// 开屏之后还留不留背景：开着循环背景，或者开着静态背景且图能用（#关了循环、只开静态背景的人以前开屏完就什么都没了）
         bool KeepsBackground(Config c) { return c.LoopBackground || (c.StaticBackground && StillUsable()); }
-        public static bool KeepsBackground(Config c, string assetsDir) { return c.LoopBackground || (c.StaticBackground && StillUsable(assetsDir, c.StillFile, c.IntroFile)); }
+        public static bool KeepsBackground(Config c, string assetsDir) { return c.LoopBackground || (c.StaticBackground && StillUsable(assetsDir, c.StillFile, c.Background != null && c.Background.Image ? c.StillFile : c.IntroFile)); }
 
         // ── 静态背景 ──
 
@@ -1654,7 +1693,7 @@ namespace AIBootAnimations
         /// 用户换了自己的 intro.mp4（比图片新）就不用这张图，免得停在对不上的画面上，照常放循环
         BitmapSource LoadStill()
         {
-            string png = Asset(stillFile), mp4 = Asset(introFile);
+            string png = Asset(stillFile), mp4 = Asset(background != null && background.Image ? stillFile : introFile);
             string why = null;
             try
             {
@@ -1711,6 +1750,7 @@ namespace AIBootAnimations
                 Panel.SetZIndex(still, 5);
                 grid.Children.Add(still);
             }
+            still.Source = img;
             // 从它现在的透明度接着淡入（还盖着的就不会先变透明再淡回来）
             if (fade > 0) still.BeginAnimation(UIElement.OpacityProperty, new DoubleAnimation(1, TimeSpan.FromSeconds(fade)));
             else { still.BeginAnimation(UIElement.OpacityProperty, null); still.Opacity = 1; }
@@ -2084,9 +2124,17 @@ namespace AIBootAnimations
         /// 换循环样式（托盘 / 设置窗口里换了）：正在放循环背景就马上叠化过去。新播放器在下面先放，
         /// 走过 0.5 秒（刚开头那零点几秒可能黑一两帧）后旧画面 0.5 秒淡出（同 Mac 版和 AI Wallpaper 的叠化）。
         /// 开屏还盖着时直接换掉看不见的循环播放器；静态背景盖着时只记下，关掉静态背景后用新样式
-        public void SwitchLoop(bool toSword)
+        void SwitchLoop(bool toSword, MediaClip next)
         {
-            if (toSword == loopSword) return;
+            if (toSword == loopSword && background == next) return;
+            background = next;
+            if (next != null) used.Add(next.Id);
+            stillFile = next != null && next.Image ? next.Poster : introPoster;
+            if (isStatic && config.StaticBackground && still != null)
+            {
+                var frame = LoadStill();
+                if (frame != null) still.Source = frame;
+            }
             loopSword = toSword;
             DropFailRebuild();   // 旧播放器报错排着的重建作废：马上就换成新的了（唤醒类的保留）
             PickLoopFile();
@@ -2556,7 +2604,7 @@ namespace AIBootAnimations
             if (!KeepsBackground(config))
             {
                 L("进入循环帧，循环背景已关，淡出");
-                if (swordEase) Finish(false, introFadeDuration, true); else Finish(false);
+                if (swordEase || opening != null) Finish(false, introFadeDuration, swordEase); else Finish(false);
                 return;
             }
             L("进入循环帧，透出界面");
@@ -2608,7 +2656,7 @@ namespace AIBootAnimations
         {
             config = c;
             if (phase == Phase.Ending || phase == Phase.Done) return;
-            SwitchLoop(c.LoopSword); // 换循环样式：正在放就马上叠化过去（开屏样式只影响下次）
+            SwitchLoop(c.LoopSword, c.Background); // 换循环样式：正在放就马上叠化过去（开屏样式只影响下次）
             if (surfaceMode != SurfaceMode())
             {
                 CloseSurface();
@@ -2895,12 +2943,11 @@ namespace AIBootAnimations
         {
             row.Children.Add(new TextBlock { Text = label, FontSize = 12, Foreground = new SolidColorBrush(Color.FromRgb(0x6B, 0x72, 0x80)), VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 6, 0) });
             var b = new ComboBox { Width = 104, FontSize = 12, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 16, 0) };
-            foreach (var t in p.AnimTitles) b.Items.Add(new ComboBoxItem { Content = t });
             b.Tag = loop;
             b.SelectionChanged += delegate
             {
                 if (loading || b.SelectedIndex < 0) return;
-                app.ChooseAnimation(p, p.AnimKeys[b.SelectedIndex], loop);
+                app.ChooseAnimation(p, (string)((ComboBoxItem)b.SelectedItem).Tag, loop);
             };
             row.Children.Add(b);
             return b;
@@ -2993,9 +3040,8 @@ namespace AIBootAnimations
                 row.Children.Add(pv);
                 list.Children.Add(row);
                 appBoxes[p] = cb; previewButtons[p] = pv;
-                if (p.AnimKeys != null)
                 {
-                    // 有几套动画的应用（GPT）：名字下面一行选开屏、循环各用哪套
+                    // 有可选素材时显示独立的开屏和背景选择器
                     var choose = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(50, 0, 6, 8) };
                     animBoxes[p] = new[] { AnimBox(choose, p, "开屏", false), AnimBox(choose, p, "循环", true) };
                     list.Children.Add(choose);
@@ -3155,16 +3201,20 @@ namespace AIBootAnimations
                 ComboBox[] ab;
                 if (animBoxes.TryGetValue(p, out ab))
                 {
-                    foreach (var b in ab)
-                        for (int i = 0; i < p.AnimKeys.Length; i++)
-                        {
-                            bool ok = p.AnimAvailable(p.AnimKeys[i], (bool)b.Tag);   // 每次刷新重算：运行中补回或移走素材也对得上
-                            var ci = (ComboBoxItem)b.Items[i];
-                            ci.IsEnabled = ok; ci.Content = p.AnimTitles[i] + (ok ? "" : "（没有素材）");
-                        }
                     var cf = s.ConfigFor(p);
-                    ab[0].SelectedIndex = cf.Sword ? 1 : 0;
-                    ab[1].SelectedIndex = cf.LoopSword ? 1 : 0;
+                    foreach (var box in ab)
+                    {
+                        bool loop = (bool)box.Tag;
+                        box.Items.Clear();
+                        foreach (var option in App.Options(p, loop))
+                        {
+                            bool ok = p.AnimAvailable(option.Key, loop);
+                            var item = new ComboBoxItem { Tag = option.Key, Content = option.Value, IsEnabled = ok, ToolTip = option.Value };
+                            box.Items.Add(item);
+                            if (option.Key == cf.ActiveKey(loop)) box.SelectedItem = item;
+                        }
+                    }
+                    ((StackPanel)ab[0].Parent).Visibility = ab[0].Items.Count > 1 || ab[1].Items.Count > 1 ? Visibility.Visible : Visibility.Collapsed;
                 }
             }
             introBox.IsChecked = s.PlayIntro;
@@ -3222,6 +3272,7 @@ namespace AIBootAnimations
         protected override void OnStartup(StartupEventArgs e)
         {
             base.OnStartup(e);
+            Library.Load(Path.Combine(Settings.Dir, "Media"), Log.W);
             Show.ForceLegacyLoop = Has("--legacy-loop");
             Settings = Settings.Load(Profiles);
             foreach (var p in Profiles)
@@ -3355,7 +3406,7 @@ namespace AIBootAnimations
         {
             if (p.Current != null) p.Current.Teardown();
             Show s = null;
-            s = new Show(p, t, Settings.ConfigFor(p), withIntro, delegate { if (p.Current == s) p.Current = null; });
+            s = new Show(p, t, Settings.ConfigFor(p), withIntro, delegate { if (p.Current == s) p.Current = null; CollectMedia(); });
             p.Current = s.Active ? s : null;
         }
 
@@ -3447,7 +3498,7 @@ namespace AIBootAnimations
         public void Uninstall()
         {
             var r = MessageBox.Show(
-                "会停掉四个开机动画，删除开机自启、设置和日志。Claude、ChatGPT、Antigravity、DeepSeek Harness 本身都没被改过，卸载后就是原装的样子。\n\n" +
+                "会停掉四个开机动画，删除开机自启、设置、导入的素材副本和日志。原始文件会保留。Claude、ChatGPT、Antigravity、DeepSeek Harness 本身都没被改过，卸载后就是原装的样子。\n\n" +
                 "项目文件夹里的程序、源码和动画素材会保留（" + BaseDir.TrimEnd('\\') + "），不需要的话可以手动删掉。",
                 "卸载开机动画？", MessageBoxButton.OKCancel, MessageBoxImage.Question);
             if (r != MessageBoxResult.OK) return;
@@ -3532,6 +3583,7 @@ namespace AIBootAnimations
                 if (ev.Button == WF.MouseButtons.Left) OpenSettings();
             };
             // 右键菜单常挂在托盘图标上（系统负责弹出和摆位置），每次打开前按当前状态重新生成
+            CollectMedia();
             trayMenu = new WF.ContextMenuStrip();
             trayMenu.Opening += delegate { BuildTrayMenu(); };
             tray.ContextMenuStrip = trayMenu;
@@ -3560,6 +3612,17 @@ namespace AIBootAnimations
                     gpu.DropDownItems.Add(new WF.ToolStripMenuItem(GpuPref.Names[i], null, delegate { SetGpu(pref); }) { Checked = i == cur });
                 }
                 trayMenu.Items.Add(gpu);
+            }
+            trayMenu.Items.Add("自定义导入…", null, delegate { ImportFile(); }).Enabled = !importing;
+            if (Library.Items.Count > 0)
+            {
+                var remove = new WF.ToolStripMenuItem("删除自定义素材") { Enabled = !importing };
+                foreach (var clip in Library.Items)
+                {
+                    var target = clip;
+                    remove.DropDownItems.Add((clip.Image ? "图片 · " : "视频 · ") + clip.Title.Replace("&", "&&") + "…", null, delegate { RemoveMedia(target); });
+                }
+                trayMenu.Items.Add(remove);
             }
             trayMenu.Items.Add("启动设置…", null, delegate { OpenSettings(); });
             trayMenu.Items.Add("打开设置文件夹…", null, delegate { OpenConfigFolder(); });
@@ -3631,6 +3694,7 @@ namespace AIBootAnimations
             // 勾不勾按设置本身显示、按设置本身切换（不跟「启用」绑：停用的应用手动开着背景时也要能来回切）
             bool statOn = cfg.StaticBackground;
             var stat = new WF.ToolStripMenuItem("背景停在开屏最后一帧") { Checked = statOn };
+            if (cfg.Background != null && cfg.Background.Image) { stat.Text = "使用已选的静态图片"; stat.Enabled = false; }
             stat.Click += delegate { ChangeApp(p, delegate (AppSettings x) { x.StaticBackground = !statOn; }); };
             d.Add(WithChoices(p, intro, "播放开屏动画", false)); d.Add(WithChoices(p, loop, "保留循环背景", true)); d.Add(stat);
             d.Add(new WF.ToolStripSeparator());
@@ -3669,22 +3733,24 @@ namespace AIBootAnimations
             return top;
         }
 
-        /// 有几套动画可选的应用（GPT）：开关收进右侧子菜单，下面列出可选的动画；
+        /// 有几套动画可选的应用：开关收进右侧子菜单，下面列出可选的动画；
         /// 一级菜单显示「播放开屏动画：塔罗 ›」。开屏换了下次打开生效，循环换了正在放的马上叠化过去
         WF.ToolStripMenuItem WithChoices(Profile p, WF.ToolStripMenuItem toggle, string title, bool loop)
         {
-            if (p.AnimKeys == null) return toggle;
-            var cfg = Settings.ConfigFor(p);   // 按实际在用的显示：选了拔剑但素材不在 = 塔罗
-            string cur = (loop ? cfg.LoopSword : cfg.Sword) ? "sword" : "tarot";
-            string t = p.AnimTitle(cur);
-            var parent = new WF.ToolStripMenuItem(title + "：" + (t.Length > 2 ? t.Substring(2) : t)) { Checked = toggle.Checked };
+            var options = Options(p, loop).ToList();
+            if (options.Count < 2) return toggle;
+            string cur = Settings.ConfigFor(p).ActiveKey(loop);
+            string t = options.FirstOrDefault(pair => pair.Key == cur).Value ?? "原版";
+            if (t.StartsWith("龙娘") && (cur == "sword" || cur == "tarot")) t = t.Substring(2);
+            if (t.Length > 18) t = t.Substring(0, 18) + "…";
+            var parent = new WF.ToolStripMenuItem(title + "：" + t.Replace("&", "&&")) { Checked = toggle.Checked };
             parent.DropDownItems.Add(toggle);
             parent.DropDownItems.Add(new WF.ToolStripSeparator());
-            for (int i = 0; i < p.AnimKeys.Length; i++)
+            foreach (var option in options)
             {
-                string key = p.AnimKeys[i];
+                string key = option.Key;
                 bool ok = p.AnimAvailable(key, loop);
-                var it = new WF.ToolStripMenuItem(p.AnimTitles[i] + (ok ? "" : "（没有素材）")) { Checked = key == cur, Enabled = ok };
+                var it = new WF.ToolStripMenuItem(option.Value.Replace("&", "&&") + (ok ? "" : "（没有素材）")) { Checked = key == cur, Enabled = ok };
                 it.Click += delegate { ChooseAnimation(p, key, loop); };
                 parent.DropDownItems.Add(it);
             }
@@ -3694,7 +3760,65 @@ namespace AIBootAnimations
         public void ChooseAnimation(Profile p, string key, bool loop)
         {
             Log.W("[" + p.AppName + "] " + (loop ? "循环背景" : "开屏动画") + "选了 " + key);
-            ChangeApp(p, delegate (AppSettings x) { if (loop) x.LoopAnimation = key; else x.Animation = key; });
+            var clip = Library.Get(key, loop);
+            if (clip == null && key != "tarot" && key != "sword") return;
+            ChangeApp(p, delegate (AppSettings x)
+            {
+                if (loop)
+                {
+                    if (clip != null || x.CustomLoop != null) x.StaticBackground = false;
+                    x.CustomLoop = clip == null ? null : key;
+                    if (clip == null) x.LoopAnimation = key;
+                }
+                else
+                {
+                    x.CustomIntro = clip == null ? null : key;
+                    if (clip == null) x.Animation = key;
+                }
+            });
+        }
+
+        internal static IEnumerable<KeyValuePair<string,string>> Options(Profile p, bool loop)
+        {
+            if (p.AnimKeys == null) yield return new KeyValuePair<string,string>("tarot", "原版");
+            else foreach (string key in p.AnimKeys) yield return new KeyValuePair<string,string>(key, p.AnimTitle(key));
+            foreach (var clip in Library.Items)
+                if ((loop || !clip.Image) && File.Exists(clip.FileName)) yield return new KeyValuePair<string,string>(clip.Id, clip.Title);
+        }
+
+        bool importing;
+        void ImportFile()
+        {
+            if (importing) return;
+            importing = true;
+            try { MediaImport.Import(); if (win != null) win.Refresh(); }
+            catch (Exception e) { MessageBox.Show(e.Message, "无法导入素材"); }
+            finally { importing = false; }
+        }
+
+        void CollectMedia()
+        {
+            Library.Collect(id => Profiles.Any(p => p.Current != null && p.Current.Uses(id)), Log.W);
+        }
+
+        void RemoveMedia(MediaClip clip)
+        {
+            if (MessageBox.Show("从所有应用删除「" + clip.Title + "」？选用它的位置会恢复内置样式，原文件不受影响。",
+                "删除自定义素材", MessageBoxButton.OKCancel, MessageBoxImage.Warning, MessageBoxResult.Cancel) != MessageBoxResult.OK) return;
+            try
+            {
+                Library.Retire(clip);
+                foreach (var a in Settings.Apps.Values)
+                {
+                    if (a.CustomIntro == clip.Id) a.CustomIntro = null;
+                    if (a.CustomLoop == clip.Id) a.CustomLoop = null;
+                }
+                Settings.Save();
+                ApplyToShows();
+                if (win != null) win.Refresh();
+                CollectMedia();
+            }
+            catch (Exception e) { MessageBox.Show(e.Message, "无法删除素材"); }
         }
 
         static WF.TrackBar MakeBar(int max, int value)
