@@ -36,6 +36,7 @@ from window_tracker import (  # noqa: E402
     ProcessWatcher,
     TargetWindow,
     create_tracker,
+    is_wayland_session,
     try_connect_gnome_tracker,
 )
 
@@ -263,7 +264,8 @@ class Controller:
             self.tracker.subscribe_target_appeared(self._on_gnome_target_appeared)
 
     def _subscribe_gnome_helper_appearance(self) -> None:
-        if isinstance(self.tracker, GnomeWaylandTracker):
+        # Both backends share one bus name. X11Tracker handles BindX11 itself.
+        if not is_wayland_session() or isinstance(self.tracker, GnomeWaylandTracker):
             return
         try:
             bus = Gio.bus_get_sync(Gio.BusType.SESSION, None)
@@ -287,7 +289,7 @@ class Controller:
         GLib.idle_add(self._upgrade_to_gnome_tracker)
 
     def _upgrade_to_gnome_tracker(self) -> bool:
-        if isinstance(self.tracker, GnomeWaylandTracker):
+        if not is_wayland_session() or isinstance(self.tracker, GnomeWaylandTracker):
             return False
         new_tracker = try_connect_gnome_tracker()
         if new_tracker is None:
@@ -800,6 +802,8 @@ def parse_args(argv: list[str]) -> argparse.Namespace:
 
 
 def main(argv: list[str] | None = None) -> int:
+    # Avoid GTK 4.14 NGL stalls on video overlays while respecting explicit overrides.
+    os.environ.setdefault("GSK_RENDERER", "gl")
     args = parse_args(sys.argv[1:] if argv is None else argv)
 
     if args.render_subtitle:

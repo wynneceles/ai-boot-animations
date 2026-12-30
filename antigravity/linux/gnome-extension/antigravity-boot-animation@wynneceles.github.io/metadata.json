@@ -1,7 +1,7 @@
 {
   "uuid": "antigravity-boot-animation@wynneceles.github.io",
   "name": "Antigravity Boot Animation Window Helper",
-  "description": "Tracks Antigravity window geometry and stacks the Gemini boot animation overlay cleanly on GNOME Wayland.",
+  "description": "Tracks Antigravity window geometry and stacks the Gemini boot animation overlay cleanly on GNOME Wayland and X11.",
   "shell-version": [
     "45",
     "46",

@@ -22,7 +22,7 @@ from config import Config  # noqa: E402
 from logger import log  # noqa: E402
 from media import ResolvedMedia  # noqa: E402
 from subtitles import SubtitleOverlay  # noqa: E402
-from window_tracker import OVERLAY_TITLE, BaseTracker, TargetWindow  # noqa: E402
+from window_tracker import OVERLAY_TITLE, BaseTracker, TargetWindow, X11Tracker  # noqa: E402
 
 _CSS_INSTALLED = False
 
@@ -47,7 +47,7 @@ button.agba-skip {
     min-height: 28px;
     padding: 0 12px;
     border-radius: 14px;
-    background-color: rgba(0, 0, 0, 0.45);
+    background-color: rgba(0, 0, 0, 0.72);
     background-image: none;
     border: 1px solid rgba(255, 255, 255, 0.35);
     color: #ffffff;
@@ -56,7 +56,7 @@ button.agba-skip {
     box-shadow: none;
 }
 button.agba-skip:hover {
-    background-color: rgba(0, 0, 0, 0.65);
+    background-color: rgba(0, 0, 0, 0.85);
     border-color: rgba(255, 255, 255, 0.55);
 }
 """
@@ -118,19 +118,113 @@ def _make_audio_sink() -> Gst.Element:
     return Gst.ElementFactory.make("fakesink", None)
 
 
+def _select_decoder(_bin, _pad, _caps, factory):
+    video_decoder = Gst.ELEMENT_FACTORY_TYPE_DECODER | Gst.ELEMENT_FACTORY_TYPE_MEDIA_VIDEO
+    if factory.list_is_type(video_decoder) and not factory.list_is_type(Gst.ELEMENT_FACTORY_TYPE_HARDWARE):
+        return 2  # GST_AUTOPLUG_SELECT_SKIP; leave audio and parsers alone.
+    return 0  # GST_AUTOPLUG_SELECT_TRY
+
+
+def _make_playbin(name: str) -> Gst.Element:
+    def setup(_playbin, element):
+        factory = element.get_factory()
+        if factory and factory.get_name() == "decodebin":
+            element.connect("autoplug-select", _select_decoder)
+
+    pb = Gst.ElementFactory.make("playbin", name)
+    if pb is None:
+        raise RuntimeError("缺少 GStreamer playbin")
+    pb.connect("element-setup", setup)
+    return pb
+
+
+class _GreenFrameGuard:
+    """Reject uniform RGBx green frames produced by VA-API after a loop seek."""
+
+    _SAMPLE_STEP = 508  # 127 four-byte pixels
+
+    def __init__(self) -> None:
+        self.dropped = 0
+        self.checked = 0
+
+    def is_bad(self, data: bytes) -> bool:
+        if not data:
+            return False
+        # Sample only aligned RGBx pixels; compare every channel exactly against
+        # the observed green-frame constant (R=0, G=73, B=0) instead of guessing a
+        # generic threshold. Pure black frames (G=0) do not match and survive.
+        n = len(data) - 3
+        step = self._SAMPLE_STEP
+        bad = good = 0
+        for i in range(0, n, step):
+            if data[i] == 0 and data[i + 1] == 73 and data[i + 2] == 0:
+                bad += 1
+            else:
+                good += 1
+        return bad > good  # majority of sampled pixels are the green constant
+
+    def probe(self, _pad, info):
+        buf = info.get_buffer()
+        if buf is None:
+            return Gst.PadProbeReturn.OK
+        self.checked += 1
+        # PyGObject copies the whole mapped frame to bytes. Only pay that cost
+        # for a suspect frame; a real green flash is uniform across the image.
+        pixels = buf.get_size() // 4
+        if not pixels:
+            return Gst.PadProbeReturn.OK
+        for index in (pixels // 2, pixels // 4, pixels * 3 // 4):
+            if buf.extract_dup(index * 4, 3) != b"\x00\x49\x00":
+                return Gst.PadProbeReturn.OK
+        ok, mapinfo = buf.map(Gst.MapFlags.READ)
+        if not ok:
+            return Gst.PadProbeReturn.OK
+        try:
+            if self.is_bad(mapinfo.data):
+                self.dropped += 1
+                return Gst.PadProbeReturn.DROP
+        finally:
+            buf.unmap(mapinfo)
+        return Gst.PadProbeReturn.OK
+
+
+def _install_green_guard(sink: Gst.Element) -> _GreenFrameGuard | None:
+    pad = sink.get_static_pad("sink")
+    if pad is None:
+        return None
+    guard = _GreenFrameGuard()
+    pad.add_probe(Gst.PadProbeType.BUFFER, guard.probe)
+    return guard
+
+
+def _make_sysmem_video_filter(name: str = "sysmem-video-filter") -> Gst.Element | None:
+    # Force SystemMemory so the sink uploads plain buffers instead of importing
+    # VA-API DMABufs; vah265dec negotiates video/x-raw(SystemMemory) fine.
+    vf = Gst.ElementFactory.make("capsfilter", name)
+    if vf is None:
+        return None
+    vf.set_property("caps", Gst.Caps.from_string("video/x-raw(memory:SystemMemory)"))
+    return vf
+
+
 def preroll_intro(intro_path: Path, volume: float) -> tuple[Gst.Element, Gst.Element] | None:
     """Pre-decode frame 0 of the intro video while Antigravity is booting."""
     Gst.init(None)
     sink = Gst.ElementFactory.make("gtk4paintablesink", None)
     if sink is None:
         return None
-    pb = Gst.ElementFactory.make("playbin", "intro-preroll-playbin")
-    if pb is None:
+    _install_green_guard(sink)
+    try:
+        pb = _make_playbin("intro-preroll-playbin")
+    except RuntimeError:
         return None
     pb.set_property("uri", intro_path.resolve().as_uri())
     pb.set_property("video-sink", sink)
     pb.set_property("audio-sink", _make_audio_sink())
     pb.set_property("volume", float(volume))
+    vf = _make_sysmem_video_filter("intro-preroll-video-filter")
+    if vf is not None:
+        pb.set_property("video-filter", vf)
     pb.set_state(Gst.State.PAUSED)
     return pb, sink
 
@@ -178,9 +272,11 @@ class Show:
         self._supports_loop_background = bool(getattr(tracker, "supports_loop_background", True))
         self._click_through = (not with_intro) or (not self._can_track_windows)
         self._sleeping = False
-        self._last_rect: tuple[int, int, int, int, bool] | None = None
+        self._last_layout: tuple[int, int, bool] | None = None
         self._last_visible = True
         self._fully_covered = bool(target.fully_covered)
+        self._drag_quiet = False
+        self._drag_quiet_timer_id = 0
         self._loop_is_playing = False
         self._follow_interval_ms = 0
         self._attached = False
@@ -193,6 +289,8 @@ class Show:
         self._intro_fade_timer_id = 0
         self._vol_timer_id = 0
         self._intro_bus_watch_id = 0
+        self._first_frame_handler = 0
+        self.intro_paintable = None
         self._loop_bus_watch_id = 0
 
         self._loop_uri = media.loop_path.resolve().as_uri()
@@ -211,7 +309,8 @@ class Show:
         self.window.set_resizable(True)
         self.window.set_focusable(False)
         self.window.add_css_class("agba-overlay")
-        self.window.set_default_size(max(300, target.width), max(200, target.height))
+        initial_size = self._layout_size(target, 300, 200)
+        self.window.set_default_size(*initial_size)
         if not self._supports_loop_background and not with_intro:
             self.loop_sink = None
             self.loop_paintable = None
@@ -246,6 +345,7 @@ class Show:
         self.loop_sink = Gst.ElementFactory.make("gtk4paintablesink", None)
         if self.loop_sink is None:
             raise RuntimeError("缺少 GStreamer 插件 gstreamer1.0-gtk4 (gtk4paintablesink)")
+        self.loop_green_guard = _install_green_guard(self.loop_sink)
         self.loop_paintable = self.loop_sink.get_property("paintable")
         self.loop_picture = Gtk.Picture.new_for_paintable(self.loop_paintable)
         self.loop_picture.set_content_fit(Gtk.ContentFit.COVER)
@@ -269,6 +369,7 @@ class Show:
                 self._intro_bus_watch_id = bus.connect("message", self._on_intro_bus_message)
             else:
                 self.intro_sink = Gst.ElementFactory.make("gtk4paintablesink", None)
+                _install_green_guard(self.intro_sink)
                 self.intro_bin = self._build_intro_bin()
             self.intro_paintable = self.intro_sink.get_property("paintable")
             self.intro_picture = Gtk.Picture.new_for_paintable(self.intro_paintable)
@@ -279,11 +380,11 @@ class Show:
             self.intro_picture.set_vexpand(True)
             self.video_frame.add_overlay(self.intro_picture)
 
-            self.intro_paintable.connect("invalidate-contents", self._on_first_frame)
+            self._first_frame_handler = self.intro_paintable.connect("invalidate-contents", self._on_first_frame)
 
         # Subtitles live in an independent overlay layer so they stay opaque during fade
         self.sub_view = SubtitleOverlay(width_ratio=config.subtitle_width_ratio)
-        self.sub_view.set_viewport_size(max(300, target.width), max(200, target.height))
+        self.sub_view.set_viewport_size(*initial_size)
         self.root_overlay.add_overlay(self.sub_view)
 
         # Skip button in top-right (matching macOS maxX-90, maxY-72)
@@ -299,6 +400,8 @@ class Show:
         self.skip_button.set_visible(with_intro and self._can_track_windows)
         self.root_overlay.add_overlay(self.skip_button)
 
+        if isinstance(self.tracker, X11Tracker):
+            self.window.connect("realize", self.tracker.prepare_overlay)
         self.window.connect("map", self._on_window_mapped)
         self.window.connect("notify::default-width", lambda *_: self._reapply_input_region())
         self.window.connect("notify::default-height", lambda *_: self._reapply_input_region())
@@ -316,26 +419,86 @@ class Show:
             log(f"直接开启循环背景，Antigravity 窗口 {target.window_id} ({target.width}x{target.height})")
             self._ramp_video_alpha(config.residual_alpha, config.fade_duration_seconds)
 
-        self._pos_timer_id = GLib.timeout_add(33, self._poll_playback)
+        if with_intro:
+            self._pos_timer_id = GLib.timeout_add(33, self._poll_playback)
         self._follow_interval_ms = self._desired_follow_interval_ms()
         self._follow_timer_id = GLib.timeout_add(self._follow_interval_ms, self._follow_tick)
+        watch_geom = getattr(self.tracker, "watch_window_geometry", None)
+        if callable(watch_geom):
+            watch_geom(self._on_target_configure)
         sub_reappear = getattr(self.tracker, "subscribe_extension_reappeared", None)
         if callable(sub_reappear):
             sub_reappear(self._on_tracker_reappeared)
 
+    def _on_target_configure(self) -> None:
+        # Keep the last loop frame visible while the target moves.
+        if self.phase in (Phase.DONE, Phase.ENDING) or not self._attached:
+            return
+        if not self._last_visible:
+            return
+        if self._sleeping or self._fully_covered or self.tracker is None:
+            return
+        if self.phase == Phase.REVEALED and isinstance(self.tracker, X11Tracker):
+            # StructureNotify also reports stacking changes (including our remap).
+            t = self.target
+            geom = self.tracker.target_geometry(t)
+            if geom is not None and geom != (t.x, t.y, t.width, t.height):
+                self.tracker.move_overlay(self.window, geom, t.occluders)
+                t.x, t.y, t.width, t.height = geom
+                self._begin_drag_quiet()
+            return
+        fast = getattr(self.tracker, "sync_overlay_fast", None)
+        if callable(fast) and fast(self.window, title_hint=self.title_hint):
+            return
+        found = self.tracker.find_target(
+            target_pid=self.target.pid if self.target.pid > 0 and not self.title_hint else None,
+            title_hint=self.title_hint,
+        )
+        if found is None or not found.visible:
+            return
+        self.target = found
+        self._apply_target_rect(found)
+
+    def _begin_drag_quiet(self) -> None:
+        if not self._drag_quiet:
+            self._drag_quiet = True
+            # A loop-only launch can still be fading in. Finish that ramp once
+            # instead of invalidating the full overlay on every drag frame.
+            if self.phase == Phase.REVEALED and self.intro_gone and self._alpha_timer_id:
+                GLib.source_remove(self._alpha_timer_id)
+                self._alpha_timer_id = 0
+                self._current_alpha = self.config.residual_alpha
+                self.video_frame.set_opacity(self._current_alpha)
+            self._sync_loop_playback_state()
+        if self._drag_quiet_timer_id:
+            GLib.source_remove(self._drag_quiet_timer_id)
+        self._drag_quiet_timer_id = GLib.timeout_add(180, self._end_drag_quiet)
+
+    def _end_drag_quiet(self) -> bool:
+        self._drag_quiet_timer_id = 0
+        if self._drag_quiet:
+            self._drag_quiet = False
+            if self.phase == Phase.REVEALED:
+                # Recheck minimization and occlusion before resuming playback.
+                self._follow_tick()
+        return GLib.SOURCE_REMOVE
+
     def _build_intro_bin(self) -> Gst.Element:
-        pb = Gst.ElementFactory.make("playbin", "intro-playbin")
+        pb = _make_playbin("intro-playbin")
         pb.set_property("uri", self._intro_uri)
         pb.set_property("video-sink", self.intro_sink)
         pb.set_property("audio-sink", _make_audio_sink())
         pb.set_property("volume", self._current_volume)
+        vf = _make_sysmem_video_filter("intro-video-filter")
+        if vf is not None:
+            pb.set_property("video-filter", vf)
         bus = pb.get_bus()
         bus.add_signal_watch()
         self._intro_bus_watch_id = bus.connect("message", self._on_intro_bus_message)
         return pb
 
     def _build_loop_bin(self) -> Gst.Element:
-        pb = Gst.ElementFactory.make("playbin", "loop-playbin")
+        pb = _make_playbin("loop-playbin")
         pb.set_property("uri", self._loop_uri)
         pb.set_property("video-sink", self.loop_sink)
         fakesink = Gst.ElementFactory.make("fakesink", None)
@@ -345,6 +508,13 @@ class Show:
         # Strip GST_PLAY_FLAG_AUDIO (0x2) so loop clips with an audio stream stay silent and synced.
         flags = pb.get_property("flags")
         pb.set_property("flags", int(flags) & ~2)
+        # gtk4paintablesink imports VA-API DMABufs directly; the frame right after each
+        # loop seek restart renders as a green flash. Forcing SystemMemory makes the
+        # sink upload plain buffers instead, which removes the flash (verified frame-
+        # accurate over multiple loop restarts) while keeping hardware decoding.
+        vf = _make_sysmem_video_filter("loop-video-filter")
+        if vf is not None:
+            pb.set_property("video-filter", vf)
         bus = pb.get_bus()
         bus.add_signal_watch()
         self._loop_bus_watch_id = bus.connect("message", self._on_loop_bus_message)
@@ -367,12 +537,6 @@ class Show:
         if not self._attached:
             self._attached = True
             self.tracker.attach_overlay(self.window, self.target, title_hint=self.title_hint)
-            if (
-                not getattr(self.tracker, "compositor_manages_geometry", False)
-                and self._can_track_windows
-                and self.target.maximized
-            ):
-                self.window.maximize()
         surface = self.window.get_surface()
         if surface is not None and surface is not self._connected_surface:
             self._connected_surface = surface
@@ -410,12 +574,16 @@ class Show:
         self._click_through = enabled
         self._reapply_input_region(force=True)
 
+    def _layout_size(self, target: TargetWindow, min_width: int = 200, min_height: int = 160) -> tuple[int, int]:
+        # X11 reports device pixels; GTK sizes and child positions are logical.
+        scale = self.window.get_scale_factor() if isinstance(self.tracker, X11Tracker) else 1
+        return max(min_width, target.width) // scale, max(min_height, target.height) // scale
+
     def _apply_target_rect(self, t: TargetWindow) -> None:
-        state = (t.x, t.y, t.width, t.height, t.maximized)
-        if state != self._last_rect:
-            self._last_rect = state
-            w = max(200, t.width)
-            h = max(160, t.height)
+        w, h = self._layout_size(t)
+        state = (w, h, t.maximized)
+        if state != self._last_layout:
+            self._last_layout = state
             if not getattr(self.tracker, "compositor_manages_geometry", False):
                 self.window.set_default_size(w, h)
             self.sub_view.set_viewport_size(w, h)
@@ -436,6 +604,7 @@ class Show:
                 and not self._sleeping
                 and self._last_visible
                 and not self._fully_covered
+                and not self._drag_quiet
             )
         elif self.phase == Phase.ENDING:
             want_play = bool(
@@ -445,6 +614,7 @@ class Show:
                 and not self._sleeping
                 and self._last_visible
                 and not self._fully_covered
+                and not self._drag_quiet
                 and self.config.loop_background
                 and self._supports_loop_background
             )
@@ -477,6 +647,8 @@ class Show:
         if self.phase == Phase.DONE:
             self._follow_timer_id = 0
             return GLib.SOURCE_REMOVE
+        if self.phase == Phase.ENDING and not self._last_visible:
+            return GLib.SOURCE_CONTINUE
         if self._sleeping:
             self._sync_loop_playback_state()
             return GLib.SOURCE_REMOVE if self._update_follow_interval() else GLib.SOURCE_CONTINUE
@@ -498,8 +670,19 @@ class Show:
             self._sync_loop_playback_state()
             return GLib.SOURCE_REMOVE if self._update_follow_interval() else GLib.SOURCE_CONTINUE
 
+        # Xlib can queue events during synchronous requests without another
+        # readable-fd notification. Catch movement on the polling path too.
+        if (
+            self.phase == Phase.REVEALED and self._last_visible
+            and isinstance(self.tracker, X11Tracker)
+            and (found.x, found.y) != (self.target.x, self.target.y)
+        ):
+            self._begin_drag_quiet()
         self.target = found
         self._fully_covered = bool(found.fully_covered)
+        # Fully covered: unmap the overlay outright. Shape-cutting alone leaves the
+        # window mapped with ABOVE set, so any lag in the shape refresh (or a failed
+        # cut) shows the animation on top of the covering app; hiding is deterministic.
         hide_for_occlusion = (
             self._fully_covered
             and not compositor_managed_visibility
@@ -509,6 +692,10 @@ class Show:
         if self._last_visible != want_window_visible:
             self._last_visible = want_window_visible
             if not compositor_managed_visibility:
+                if want_window_visible and isinstance(self.tracker, X11Tracker):
+                    # Place the unmapped surface first so it cannot flash at the
+                    # old location. Recheck after mapping in case the WM moved it.
+                    self._apply_target_rect(found)
                 self.window.set_visible(want_window_visible)
                 if want_window_visible:
                     self._reapply_input_region(force=True)
@@ -663,6 +850,9 @@ class Show:
         self._intro_fade_timer_id = GLib.timeout_add(16, step)
 
     def _dispose_intro_bin(self) -> None:
+        if self._first_frame_handler:
+            self.intro_paintable.disconnect(self._first_frame_handler)
+            self._first_frame_handler = 0
         if self.intro_picture is not None:
             self.intro_picture.set_visible(False)
             self.video_frame.remove_overlay(self.intro_picture)
@@ -675,6 +865,8 @@ class Show:
             bus.remove_signal_watch()
             self.intro_bin.set_state(Gst.State.NULL)
             self.intro_bin = None
+        self.intro_paintable = None
+        self.intro_sink = None
 
     def reveal(self, quick: bool = False) -> None:
         if self.phase != Phase.INTRO:
@@ -691,8 +883,11 @@ class Show:
             self.finish(fast=False)
             return
         log("进入循环帧，透出界面")
-        dur = 0.9 if quick else self.config.fade_duration_seconds
-        self._ramp_video_alpha(self.config.residual_alpha, dur)
+        if quick:
+            self._current_alpha = self.config.residual_alpha
+            self.video_frame.set_opacity(self._current_alpha)
+        else:
+            self._ramp_video_alpha(self.config.residual_alpha, self.config.fade_duration_seconds)
 
     def skip_intro(self) -> None:
         if self.phase != Phase.INTRO:
@@ -701,12 +896,12 @@ class Show:
         if not self._supports_loop_background or not self.config.loop_background:
             self.finish(fast=True)
             return
-        self._hide_subtitles()
+        # The loop is already prerolled. Drop the intro before starting it so
+        # an immediate drag never has to composite two full-size video layers.
+        self.sub_view.set_alpha(0.0)
         self.intro_gone = True
         self.in_loop_audio = True
-        # Keep intro_bin playing during the 0.9s skip crossfade so intro audio ramps down smoothly
-        self._fade_out_intro_picture(0.9)
-        self._ramp_volume(0.0, 0.9)
+        self._dispose_intro_bin()
         self.reveal(quick=True)
         self._sync_loop_playback_state()
         if self._pos_timer_id:
@@ -818,13 +1013,16 @@ class Show:
         if self.phase == Phase.DONE:
             return
         self.phase = Phase.DONE
-        for tid_attr in ("_follow_timer_id", "_pos_timer_id", "_alpha_timer_id", "_intro_fade_timer_id", "_vol_timer_id"):
+        for tid_attr in ("_follow_timer_id", "_pos_timer_id", "_alpha_timer_id", "_intro_fade_timer_id", "_vol_timer_id", "_drag_quiet_timer_id"):
             tid = getattr(self, tid_attr)
             if tid:
                 GLib.source_remove(tid)
                 setattr(self, tid_attr, 0)
 
         self._dispose_intro_bin()
+        unwatch = getattr(self.tracker, "unwatch_window_geometry", None)
+        if callable(unwatch):
+            unwatch(self._on_target_configure)
         sub_reappear = getattr(self.tracker, "subscribe_extension_reappeared", None)
         if callable(sub_reappear):
             sub_reappear(None)

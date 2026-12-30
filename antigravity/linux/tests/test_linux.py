@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import json
 import os
+import shlex
 import shutil
 import socket
 import subprocess
@@ -486,6 +487,45 @@ class TrayAndX11Tests(unittest.TestCase):
 
 
 class MainArgsAndTrayLifecycleTests(unittest.TestCase):
+    def test_x11_helper_must_not_replace_tracker_on_startup_or_reconnect(self):
+        import main
+
+        ctrl = main.Controller.__new__(main.Controller)
+        ctrl.tracker = original = mock.Mock(spec=X11Tracker)
+        ctrl._gnome_sub_id = 0
+        ctrl._refresh_ui = mock.Mock()
+        with mock.patch.dict(os.environ, {"XDG_SESSION_TYPE": "x11", "WAYLAND_DISPLAY": ""}), \
+                mock.patch.object(main.Gio, "bus_get_sync") as bus, \
+                mock.patch.object(main, "try_connect_gnome_tracker") as connect:
+            ctrl._subscribe_gnome_helper_appearance()
+            ctrl._upgrade_to_gnome_tracker()
+            self.assertIs(ctrl.tracker, original)
+            original.close.assert_not_called()
+            bus.assert_not_called()
+            connect.assert_not_called()
+
+    def test_x11_init_failure_does_not_select_wayland_helper(self):
+        import window_tracker
+
+        with mock.patch.dict(os.environ, {"XDG_SESSION_TYPE": "x11", "WAYLAND_DISPLAY": "",
+                                          "XDG_CURRENT_DESKTOP": "ubuntu:GNOME"}), \
+                mock.patch.object(window_tracker, "X11Tracker", side_effect=RuntimeError("no X11")), \
+                mock.patch.object(window_tracker, "GnomeWaylandTracker") as wayland:
+            self.assertFalse(window_tracker.create_tracker().can_track_windows)
+            wayland.assert_not_called()
+
+    def test_wayland_helper_can_still_upgrade_fallback(self):
+        import main
+
+        ctrl = main.Controller.__new__(main.Controller)
+        ctrl.tracker = FallbackTracker("waiting")
+        ctrl._gnome_sub_id = 0
+        ctrl._refresh_ui = mock.Mock()
+        with mock.patch.dict(os.environ, {"XDG_SESSION_TYPE": "wayland"}), \
+                mock.patch.object(main, "try_connect_gnome_tracker") as connect:
+            ctrl._upgrade_to_gnome_tracker()
+            self.assertIs(ctrl.tracker, connect.return_value)
+
     def test_parse_args_ignores_injected_flags(self) -> None:
         import main as agba_main
 
@@ -961,24 +1001,25 @@ class InstallerAndUninstallerTests(unittest.TestCase):
             env["AGBA_FFMPEG"] = ffmpeg_exe
             env["AGBA_PYTHON"] = sys.executable
 
-            gs = json.dumps(sys_gsettings)
+            gs = shlex.quote(sys_gsettings)
+            install_cmd = shlex.join(["bash", str(linux_dir / "install.sh"), str(intro_mp4), str(loop_mp4), "--no-launch"])
             script = f"""
 set -euo pipefail
 env -u GSETTINGS_SCHEMA_DIR -u GSETTINGS_BACKEND {gs} set org.gnome.shell enabled-extensions "['keep-me@example.com']"
 env -u GSETTINGS_SCHEMA_DIR -u GSETTINGS_BACKEND {gs} set org.gnome.shell disabled-extensions "['stay-disabled@example.com']"
-bash {json.dumps(str(linux_dir / "install.sh"))} {json.dumps(str(intro_mp4))} {json.dumps(str(loop_mp4))} --no-launch
+{install_cmd}
 echo "AFTER_INSTALL_EN=$(env -u GSETTINGS_SCHEMA_DIR -u GSETTINGS_BACKEND {gs} get org.gnome.shell enabled-extensions)"
 echo "AFTER_INSTALL_DIS=$(env -u GSETTINGS_SCHEMA_DIR -u GSETTINGS_BACKEND {gs} get org.gnome.shell disabled-extensions)"
 test -f "$XDG_DATA_HOME/icons/hicolor/128x128/apps/antigravity-boot-animation.png"
 test -f "$XDG_STATE_HOME/antigravity-boot-animation/gnome-ext-state.json"
-AGBA_PYTHON={json.dumps(str(custom_py))} bash "$XDG_DATA_HOME/antigravity-boot-animation/uninstall.sh" --from-app --skip-pid 999999
+AGBA_PYTHON={shlex.quote(str(custom_py))} bash "$XDG_DATA_HOME/antigravity-boot-animation/uninstall.sh" --from-app --skip-pid 999999
 echo "AFTER_UNINSTALL_EN=$(env -u GSETTINGS_SCHEMA_DIR -u GSETTINGS_BACKEND {gs} get org.gnome.shell enabled-extensions)"
 echo "AFTER_UNINSTALL_DIS=$(env -u GSETTINGS_SCHEMA_DIR -u GSETTINGS_BACKEND {gs} get org.gnome.shell disabled-extensions)"
 """
             # Check desktop Exec quoting BEFORE uninstall removes files: insert python check or split into two commands inside one dbus-run-session
             desktop_check_script = script.replace(
                 "AGBA_PYTHON=",
-                f"{json.dumps(sys.executable)} -c '\n"
+                f"{shlex.quote(sys.executable)} -c '\n"
                 "import sys\n"
                 "from pathlib import Path\n"
                 "import gi; gi.require_version(\"Gio\", \"2.0\"); from gi.repository import GLib\n"
@@ -1306,7 +1347,7 @@ class TrackerAndPowerTests(unittest.TestCase):
                 else:
                     os.environ["HYPRLAND_INSTANCE_SIGNATURE"] = old_sig
 
-    def test_x11_restack_interval_avoids_repeated_stack_queries(self) -> None:
+    def test_x11_sync_uses_cached_shape_without_stack_queries(self) -> None:
         tracker = X11Tracker.__new__(X11Tracker)
         tracker.x11 = mock.MagicMock()
         tracker.dpy = 1
@@ -1318,13 +1359,15 @@ class TrackerAndPowerTests(unittest.TestCase):
         tracker._overlay_xid = lambda _w: 100
         tw = TargetWindow(window_id="200", pid=123, x=0, y=0, width=800, height=600, covered_by_other=True, fully_covered=False)
 
-        with (
-            mock.patch.object(tracker, "_get_prop_ulongs", return_value=[200, 100]) as get_stack,
-            mock.patch("window_tracker.time.monotonic", side_effect=[100.6, 100.7]),
-        ):
+        tracker._last_shape = {}
+        tracker._direct_xid = None
+        tracker.xext = mock.Mock()
+        with mock.patch.object(tracker, "_get_prop_ulongs", return_value=[]) as get_prop:
             tracker.sync_overlay(None, tw, True)
             tracker.sync_overlay(None, tw, True)
-            self.assertEqual(get_stack.call_count, 1)
+            for call in get_prop.call_args_list:
+                self.assertNotIn(call.args[1], ("_NET_CLIENT_LIST_STACKING", "_NET_CLIENT_LIST"))
+            tracker.xext.XShapeCombineRectangles.assert_called_once()
 
     def test_gnome_tracker_reattaches_on_name_owner_changed(self) -> None:
         import gi
@@ -1507,6 +1550,229 @@ class TrackerAndPowerTests(unittest.TestCase):
         self.assertFalse(tw.maximized)
         self.assertLessEqual(tw.width, 960)
         self.assertLessEqual(tw.height, 540)
+
+    @mock.patch("player.log")
+    @mock.patch("player.GLib.timeout_add")
+    def test_skip_releases_intro_before_loop_and_immediate_drag(self, timer, _log):
+        show = Show.__new__(Show)
+        show.config = Config()
+        show.phase = Phase.INTRO
+        show._supports_loop_background = show._last_visible = True
+        show._sleeping = show._fully_covered = show.paused = False
+        show._drag_quiet = show._loop_is_playing = False
+        show._pos_timer_id = show._intro_bus_watch_id = show._drag_quiet_timer_id = 0
+        show._alpha_timer_id = show._intro_fade_timer_id = show._vol_timer_id = 0
+        show._current_alpha = 1.0
+        show._set_click_through = mock.Mock()
+        show.sub_view = mock.Mock(alpha=0.5)
+        show.video_frame = mock.Mock()
+        show.skip_button = mock.Mock()
+        show.intro_picture = mock.Mock()
+        show.intro_sink = mock.Mock()
+        show.intro_paintable = paintable = mock.Mock()
+        show._first_frame_handler = 24
+        show.intro_bin = mock.Mock()
+        show.intro_bin.get_property.return_value = 1.0
+        show.loop_bin = mock.Mock()
+        show.loop_bin.set_state.side_effect = lambda _: self.assertIsNone(show.intro_bin)
+        show.skip_intro()
+        show.skip_intro()
+        timer.assert_not_called()
+        self.assertIsNone(show.intro_picture)
+        self.assertIsNone(show.intro_sink)
+        self.assertIsNone(show.intro_paintable)
+        paintable.disconnect.assert_called_once_with(24)
+        self.assertEqual(show._current_alpha, show.config.residual_alpha)
+        self.assertTrue(show._loop_is_playing)
+        show._begin_drag_quiet()
+        self.assertFalse(show._loop_is_playing)
+        show.video_frame.set_opacity.assert_called_once_with(show.config.residual_alpha)
+
+    def test_hardware_video_only_keeps_audio_and_parsers(self):
+        from player import Gst, _select_decoder
+        Gst.init(None)
+        for name, result in (("avdec_h265", 2), ("vah265dec", 0), ("avdec_aac", 0), ("h265parse", 0)):
+            factory = Gst.ElementFactory.find(name)
+            if factory:
+                self.assertEqual(_select_decoder(None, None, None, factory), result, name)
+
+    def test_drag_does_not_relayout_unchanged_video(self):
+        show = Show.__new__(Show)
+        show.tracker = mock.Mock(spec=X11Tracker)
+        show.tracker.compositor_manages_geometry = False
+        show.window = mock.Mock()
+        show.window.get_scale_factor.return_value = 2
+        show._last_layout = None
+        show._attached = show._last_visible = True
+        show.title_hint = None
+        show.sub_view = show.video_frame = mock.Mock()
+        for x in (10, 20, 30):
+            show._apply_target_rect(TargetWindow("42", 123, x, 50, 1600, 900))
+        show.window.set_default_size.assert_called_once_with(800, 450)
+        self.assertEqual(show.tracker.sync_overlay.call_count, 3)
+
+    def test_green_guard_skips_full_reads_for_normal_frames(self):
+        from player import Gst, _GreenFrameGuard
+        Gst.init(None)
+        guard = _GreenFrameGuard()
+        info = mock.Mock()
+        normal = info.get_buffer.return_value
+        normal.get_size.return_value = 1920 * 1080 * 4
+        normal.extract_dup.return_value = bytes(4)
+        self.assertEqual(guard.probe(None, info), Gst.PadProbeReturn.OK)
+        normal.map.assert_not_called()
+        for pixel, result in ((bytes([0, 73, 0, 255]), Gst.PadProbeReturn.DROP),
+                              (bytes([0, 0, 0, 255]), Gst.PadProbeReturn.OK)):
+            info.get_buffer.return_value = Gst.Buffer.new_wrapped(pixel * 4096)
+            self.assertEqual(guard.probe(None, info), result)
+        self.assertEqual(guard.dropped, 1)
+
+    def test_x11_hidpi_intro_layout_and_input_shape(self):
+        tracker = X11Tracker.__new__(X11Tracker)
+        tracker.x11 = mock.Mock()
+        tracker.xext = mock.Mock()
+        tracker.dpy = 1
+        tracker._overlay_xid = lambda _: 42
+        show = Show.__new__(Show)
+        show.tracker = tracker
+        show.window = mock.Mock()
+        target = TargetWindow("100", 123, 0, 0, 2826, 1822)
+        for scale in (1, 2):
+            show.window.get_scale_factor.return_value = scale
+            self.assertEqual(show._layout_size(target), (2826 // scale, 1822 // scale))
+        tracker.set_click_through(show.window, False)
+        tracker.xext.XShapeCombineMask.assert_called_once_with(
+            1, 42, tracker._SHAPE_INPUT, 0, 0, 0, tracker._SHAPE_SET
+        )
+        tracker.set_click_through(show.window, True)
+        self.assertEqual(tracker.xext.XShapeCombineRectangles.call_args.args[6], 0)
+
+    def test_x11_shell_layer_waits_for_ack_and_falls_back(self):
+        tracker = X11Tracker.__new__(X11Tracker)
+        tracker.x11 = mock.Mock()
+        tracker.dpy = 1
+        tracker._overlay_xid = lambda _: 42
+        tracker._direct_xid = 42
+        tracker._shell = mock.Mock()
+        tracker._shell_changed()
+        tracker._content_insets = {100: (8, 10, 800, 600)}
+        tracker._last_geom = {}
+        tracker._apply_overlay_shape = mock.Mock()
+        target = TargetWindow("100", 123, 10, 20, 800, 600)
+        tracker._pass_through = False
+        tracker.sync_overlay(None, target, True)
+        tracker._shell.call.assert_not_called()
+        tracker._pass_through = True
+        tracker.sync_overlay(None, target, True)
+        request = tracker._shell_request
+        self.assertEqual(request, (42, 100, 123, 8, 10, 800, 600))
+        self.assertEqual(tracker._last_geom[42], (10, 20, 800, 600))
+        tracker._shell.call_finish.return_value.unpack.return_value = (True,)
+        tracker._layer_ready(tracker._shell, None, request)
+        # Keep one pixel in the root so GTK continues painting after a drag.
+        x, y, w, h = tracker._last_geom[42]
+        self.assertEqual((x + w, y + h), (1, 1))
+        tracker.x11.reset_mock()
+        for target.x in range(100):
+            tracker.sync_overlay(None, target, True)
+        tracker.x11.XMoveResizeWindow.assert_not_called()
+        tracker._shell.call.assert_called_once()
+        tracker._shell_changed()
+        tracker._shell.get_name_owner.return_value = None
+        tracker.sync_overlay(None, target, True)
+        tracker.x11.XMoveResizeWindow.assert_called_once_with(1, 42, 99, 20, 800, 600)
+        tracker._layer_ready(tracker._shell, None, request)
+        self.assertIsNone(tracker._shell_layer)
+
+    def test_x11_move_batch_uses_latest_root_position(self):
+        import ctypes
+        from window_tracker import _XConfigureEvent
+
+        tracker = X11Tracker.__new__(X11Tracker)
+        tracker.x11 = mock.Mock()
+        tracker._event_dpy = 2
+        tracker._watched_window = 42
+        tracker._event_buffer = (ctypes.c_long * 24)()
+        tracker._content_insets = {42: (8, 10, 800, 600)}
+        tracker._watched_size = (816, 620)
+        tracker._window_rect = mock.Mock(return_value=(1, 2, 3, 4, True))
+        target = TargetWindow("42", 123, 0, 0, 800, 600)
+        positions = []
+        tracker._geom_watchers = [lambda: positions.append(tracker.target_geometry(target))]
+        events = [_XConfigureEvent(type=22, window=42, send_event=1, x=x, y=50,
+                                  width=816, height=620) for x in (10, 60, -40)]
+
+        def pop_event(display, dest):
+            self.assertEqual(display, tracker._event_dpy)
+            event = events.pop(0)
+            ctypes.memmove(dest, ctypes.byref(event), ctypes.sizeof(event))
+
+        tracker.x11.XPending.side_effect = lambda _: len(events)
+        tracker.x11.XNextEvent.side_effect = pop_event
+        tracker._on_x_readable(None, None)
+        self.assertEqual(positions, [(-32, 60, 800, 600)])
+        tracker._window_rect.assert_not_called()
+        tracker._parent_is_root = True
+        events.append(_XConfigureEvent(type=22, window=42, x=110, y=75, width=816, height=620))
+        tracker._on_x_readable(None, None)
+        self.assertEqual(positions[-1], (118, 85, 800, 600))
+        tracker._window_rect.assert_not_called()
+        events.extend([_XConfigureEvent(type=21, window=42),
+                       _XConfigureEvent(type=22, window=42, width=816, height=620)])
+        tracker._on_x_readable(None, None)
+        self.assertEqual(positions[-1], (1, 2, 3, 4))
+        events.append(_XConfigureEvent(type=22, window=42, send_event=1, width=900, height=620))
+        tracker._on_x_readable(None, None)
+        self.assertEqual(positions[-1], (1, 2, 3, 4))
+        self.assertEqual(tracker.target_geometry(target), (1, 2, 3, 4))
+
+    @mock.patch("player.GLib.source_remove")
+    @mock.patch("player.GLib.timeout_add", side_effect=[11, 12])
+    def test_x11_drag_keeps_last_frame_until_settled(self, timer, remove):
+        show = Show.__new__(Show)
+        show.phase = Phase.REVEALED
+        show.target = TargetWindow("42", 123, 10, 20, 800, 600)
+        show.tracker = mock.Mock(spec=X11Tracker)
+        show.tracker.compositor_manages_geometry = False
+        show.tracker.compositor_manages_visibility = None
+        show.tracker.find_target.return_value = TargetWindow("42", 123, 90, 20, 800, 600)
+        show.title_hint = None
+        show.window = mock.Mock()
+        show._attached = show._last_visible = show.intro_gone = True
+        show._sleeping = show._fully_covered = show._drag_quiet = show.paused = False
+        show._drag_quiet_timer_id = show._alpha_timer_id = 0
+        show._loop_is_playing = True
+        show.loop_bin = mock.Mock()
+        show._apply_target_rect = mock.Mock()
+        show._reapply_input_region = mock.Mock()
+        show._update_follow_interval = mock.Mock(return_value=False)
+        show.tracker.target_geometry.return_value = (10, 20, 800, 600)
+        show._on_target_configure()  # restacking alone must not hide the overlay
+        show.window.set_visible.assert_not_called()
+        show.tracker.target_geometry.return_value = (50, 20, 800, 600)
+        show._on_target_configure()
+        show.tracker.target_geometry.return_value = (90, 20, 800, 600)
+        show._on_target_configure()
+        show.window.set_visible.assert_not_called()
+        self.assertEqual(show.tracker.move_overlay.call_count, 2)
+        show.tracker.move_overlay.assert_called_with(show.window, (90, 20, 800, 600), [])
+        show._apply_target_rect.assert_not_called()
+        self.assertFalse(show._loop_is_playing)
+        remove.assert_called_once_with(11)
+        show._end_drag_quiet()
+        show.window.set_visible.assert_not_called()
+        show._apply_target_rect.assert_called_with(show.tracker.find_target.return_value)
+        self.assertTrue(show._loop_is_playing)
+
+        # Polling also detects a missed move and must still honor occlusion.
+        timer.side_effect = [13]
+        show.tracker.find_target.return_value = TargetWindow("42", 123, 120, 20, 800, 600)
+        show._follow_tick()
+        self.assertTrue(show._drag_quiet)
+        show.tracker.find_target.return_value.fully_covered = True
+        show._end_drag_quiet()
+        show.window.set_visible.assert_called_with(False)
+        self.assertFalse(show._loop_is_playing)
 
     def test_show_power_saving_and_fallback_behavior(self) -> None:
         if not (os.environ.get("DISPLAY") or os.environ.get("WAYLAND_DISPLAY")):

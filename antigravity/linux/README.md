@@ -2,7 +2,7 @@
 
 > 属于 [Antigravity 开机动画](../README.md) 的 Linux 适配版，不修改 Antigravity 本体（`/opt/Antigravity` 等），独立运行、随时一键卸载。
 
-> 🧪 **实验性**：目前只在 Ubuntu GNOME 上实测过，KDE / Hyprland / X11 等环境欢迎试用并在 issue 里反馈。
+> 🧪 **实验性**：已在 Ubuntu GNOME 上实测，包含 X11 双屏、200% 缩放环境。欢迎在其他桌面环境试用并反馈。
 
 ## 效果与功能
 
@@ -10,14 +10,15 @@
 
 - 🎬 **开屏动画**：在 Antigravity 主窗口上播放双剑少女开屏（含音效与语音）
 - 🔁 **无缝循环背景**：到 `fadeStartSeconds`（默认 `12.93s`）自动淡出透出界面并开启**点击穿透**，随后无缝切入半透明动态循环背景
-- ⏭ **右上角「跳过 ›」**：点击后保留当前开屏定格并柔和淡出到循环背景，同时音效淡出
+- ⏭ **右上角「跳过 ›」**：开启循环背景时，点击后立即停止开屏视频和音效，切入可点击穿透的循环背景；关闭循环背景时，点击后快速淡出
 - ✦ **系统托盘与设置窗口**：蓝紫色四芒星托盘图标（StatusNotifierItem + DBusMenu）与原生 GTK4 设置窗口，支持：
   - 开屏动画开关、循环背景开关
   - 背景不透明度（0–80%）与开屏音量（0–100%）实时滑块调节
   - 播放一次开屏动画 / 开启循环背景 / 暂停与继续 / 关掉动画或背景
   - 打开 `config.json`（`~/.config/antigravity-boot-animation/config.json`）与一键卸载
 - 🪟 **多桌面环境窗口跟随**：
-  - **X11（任意桌面）**：原生 Xlib + XShape 跟随窗口位置、大小、遮挡层级与点击穿透
+  - **GNOME X11**：配套 GNOME Shell 扩展将循环背景绑定到 Antigravity 主窗口，由桌面合成器一起移动。扩展未加载或断开时，自动回退到原生 X11 跟随。
+  - **X11（任意桌面）**：通过 Xlib 监听窗口移动和缩放，通过 XShape 处理遮挡与点击穿透。拖动期间保留最后一帧，窗口停止移动约 180 毫秒后，若背景仍可见且未被手动暂停，则恢复播放。
   - **GNOME Wayland（Ubuntu 24.04 / 26.04、Fedora 等，GNOME 45–50）**：配套安装轻量 GNOME Shell 扩展，精确同步位置、尺寸、工作区、最小化、Overview 隐藏与堆叠层级（不盖住压在 Antigravity 上方的其他窗口）
   - **KDE Plasma Wayland（KWin 5/6）**：通过 KWin Scripting D-Bus 动态加载跟随脚本（跟随移动、缩放、最小化、切桌面与遮挡层级）
   - **Hyprland**：通过 Hyprland Unix Socket IPC（必要时回退 `hyprctl`）定位与跟随，支持切工作区自动隐藏
@@ -39,7 +40,9 @@
   sudo pacman -S python-gobject python-cairo gtk4 gst-plugins-base gst-plugins-good gst-plugin-gtk4
   ```
 
-> **编解码说明**：上游素材 `intro.mp4` / `loop.mp4` 为 HEVC + AAC。若系统未安装 `gstreamer1.0-libav` 等解码插件，安装脚本会自动调用本机 `ffmpeg`（包括 Python 环境里的 `imageio-ffmpeg`）在本地安装目录一次性转码为开源免费的 VP9 + Opus（`.webm`）用于播放，不改动仓库素材。
+> **硬件解码要求**：开屏和循环视频只使用 GStreamer 硬件视频解码器。原始素材为 HEVC + AAC，需要显卡驱动和相应的 GStreamer 硬件解码插件。仅安装软件视频解码器无法满足播放要求。音频解码不受此限制。
+>
+> 如果安装时没有检测到原始素材所需的解码插件，可用本机 `ffmpeg` 将素材转为 VP9 + Opus（`.webm`）。转码后的文件仍需 VP9 硬件解码支持。
 
 ## 安装
 
@@ -63,7 +66,7 @@ cd ai-boot-animations/antigravity/linux
 ./install.sh 你的开屏.mp4 你的循环.mp4
 ```
 
-> **GNOME Wayland 提示**：首次安装配套 GNOME Shell 扩展后，需要**注销并重新登录一次桌面**（Wayland 仅在会话启动时加载新安装的扩展），之后窗口移动、遮挡、最小化即可完全精确跟随；重登前不会自动铺满全屏或开启常驻循环背景，仍可在托盘/设置窗口调参，或手动预览非全屏且点击穿透的开屏动画。
+> **GNOME X11 / Wayland**：安装脚本会安装并启用配套 GNOME Shell 扩展。若提示扩展尚未连接，请注销并重新登录桌面一次。扩展加载前，X11 使用原生窗口跟随；Wayland 暂停自动覆盖和常驻循环背景，可从托盘或设置窗口手动预览开屏动画。
 
 ## 配置文件与日志
 
@@ -94,4 +97,4 @@ antigravity-boot-animation --render-subtitle bg.png out.png 1
 
 ---
 
-**English (short):** Native Linux port (GTK 4 + GStreamer + StatusNotifierItem tray) for Antigravity IDE on X11, GNOME Wayland (45–50 via companion extension), KDE Plasma Wayland (KWin script), and Hyprland. Never modifies Antigravity itself. Install with `./install.sh` (or the one-liner above); uninstall anytime with `./uninstall.sh` or from the tray/settings window. Code is GPL-3.0; assets remain CC BY-NC-ND 4.0.
+**English (short):** Native Linux port (GTK 4 + GStreamer + StatusNotifierItem tray) for Antigravity IDE on X11, GNOME Wayland (45–50 via companion extension), KDE Plasma Wayland (KWin script), and Hyprland. On GNOME X11, the companion extension attaches the loop to the target window. Playback requires hardware video decoding. Never modifies Antigravity itself. Install with `./install.sh` (or the one-liner above); uninstall anytime with `./uninstall.sh` or from the tray/settings window. Code is GPL-3.0; assets remain CC BY-NC-ND 4.0.

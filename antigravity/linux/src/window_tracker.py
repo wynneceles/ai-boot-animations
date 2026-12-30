@@ -11,7 +11,7 @@ import socket
 import subprocess
 import tempfile
 import time
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Callable
 
@@ -43,6 +43,9 @@ class TargetWindow:
     visible: bool = True
     covered_by_other: bool = False
     fully_covered: bool = False
+    # World-coordinate rects of windows stacked above the target; the X11 overlay
+    # keeps ABOVE set and cuts these areas out of its shape instead of restacking.
+    occluders: list[tuple[int, int, int, int]] = field(default_factory=list)
 
 
 def is_wayland_session() -> bool:
@@ -134,18 +137,35 @@ def find_antigravity_pids() -> list[int]:
 class ProcessWatcher:
     """Polls /proc to detect Antigravity launches and exits without polling X11/D-Bus needlessly."""
 
+    # Electron relaunches/re-execs briefly drop the main process out of /proc; require
+    # several consecutive empty polls before declaring the app gone, otherwise the
+    # overlay is torn down (and later rebuilt) in the middle of a smooth session.
+    _EXIT_CONFIRMATIONS = 3
+
     def __init__(self, ignore_existing: bool = True) -> None:
         self.seen_pids: set[int] = set(find_antigravity_pids()) if ignore_existing else set()
         self.active_pids: set[int] = set(find_antigravity_pids())
+        self._empty_polls = 0
 
     def poll(self) -> tuple[list[int], bool]:
         current = set(find_antigravity_pids())
         launched = sorted(pid for pid in current if pid not in self.seen_pids)
         self.seen_pids.update(launched)
-        was_running = bool(self.active_pids)
-        self.active_pids = current
-        all_exited = was_running and not current
-        return launched, all_exited
+        if current:
+            self._empty_polls = 0
+            self.active_pids = current
+            return launched, False
+        if not self.active_pids and self._empty_polls == 0:
+            return launched, False
+        # Keep active_pids until the exit is confirmed: clearing it on the first
+        # empty poll made every later poll short-circuit and the exit was never
+        # reported.
+        self._empty_polls += 1
+        if self._empty_polls < self._EXIT_CONFIRMATIONS:
+            return launched, False
+        self._empty_polls = 0
+        self.active_pids = set()
+        return launched, True
 
     def mark_seen(self, pid: int) -> None:
         if pid > 0:
@@ -171,6 +191,15 @@ class BaseTracker:
     def sync_overlay(self, gtk_window, target: TargetWindow, visible: bool, title_hint: str | None = None) -> None:
         pass
 
+    def sync_overlay_fast(self, gtk_window, title_hint: str | None = None) -> bool:
+        return False
+
+    def watch_window_geometry(self, callback: Callable[[], None]) -> None:
+        pass
+
+    def unwatch_window_geometry(self, callback: Callable[[], None]) -> None:
+        pass
+
     def set_click_through(self, gtk_window, enabled: bool) -> None:
         pass
 
@@ -182,6 +211,18 @@ class BaseTracker:
 
 
 # ───────────────────────────────── X11 Backend ─────────────────────────────────
+
+class _XConfigureEvent(ctypes.Structure):
+    _fields_ = [
+        ("type", ctypes.c_int), ("serial", ctypes.c_ulong),
+        ("send_event", ctypes.c_int), ("display", ctypes.c_void_p),
+        ("event", ctypes.c_ulong), ("window", ctypes.c_ulong),
+        ("x", ctypes.c_int), ("y", ctypes.c_int),
+        ("width", ctypes.c_int), ("height", ctypes.c_int),
+        ("border_width", ctypes.c_int), ("above", ctypes.c_ulong),
+        ("override_redirect", ctypes.c_int),
+    ]
+
 
 class _XWindowAttributes(ctypes.Structure):
     _fields_ = [
@@ -208,6 +249,19 @@ class _XWindowAttributes(ctypes.Structure):
         ("do_not_propagate_mask", ctypes.c_long),
         ("override_redirect", ctypes.c_int),
         ("screen", ctypes.c_void_p),
+    ]
+
+
+class _XSetWindowAttributes(ctypes.Structure):
+    _fields_ = [
+        ("background_pixmap", ctypes.c_ulong), ("background_pixel", ctypes.c_ulong),
+        ("border_pixmap", ctypes.c_ulong), ("border_pixel", ctypes.c_ulong),
+        ("bit_gravity", ctypes.c_int), ("win_gravity", ctypes.c_int),
+        ("backing_store", ctypes.c_int), ("backing_planes", ctypes.c_ulong),
+        ("backing_pixel", ctypes.c_ulong), ("save_under", ctypes.c_int),
+        ("event_mask", ctypes.c_long), ("do_not_propagate_mask", ctypes.c_long),
+        ("override_redirect", ctypes.c_int), ("colormap", ctypes.c_ulong),
+        ("cursor", ctypes.c_ulong),
     ]
 
 
@@ -285,6 +339,8 @@ class X11Tracker(BaseTracker):
     _STACK_ABOVE = 0
     _SHAPE_SET = 0
     _SHAPE_INPUT = 2
+    _SHAPE_BOUNDING = 0
+    _SHAPE_SUBTRACT = 3
     _NET_WM_STATE_REMOVE = 0
     _NET_WM_STATE_ADD = 1
 
@@ -332,6 +388,10 @@ class X11Tracker(BaseTracker):
             ctypes.POINTER(ctypes.c_ulong),
         ]
         self.x11.XTranslateCoordinates.restype = ctypes.c_int
+        self._direct_xid: int | None = None
+        self.x11.XChangeWindowAttributes.argtypes = [
+            ctypes.c_void_p, ctypes.c_ulong, ctypes.c_ulong, ctypes.POINTER(_XSetWindowAttributes),
+        ]
         self.x11.XMoveResizeWindow.argtypes = [
             ctypes.c_void_p,
             ctypes.c_ulong,
@@ -351,6 +411,10 @@ class X11Tracker(BaseTracker):
         self.x11.XSync.argtypes = [ctypes.c_void_p, ctypes.c_int]
 
         if self.xext:
+            self.xext.XShapeCombineMask.argtypes = [
+                ctypes.c_void_p, ctypes.c_ulong, ctypes.c_int, ctypes.c_int,
+                ctypes.c_int, ctypes.c_ulong, ctypes.c_int,
+            ]
             self.xext.XShapeCombineRectangles.argtypes = [
                 ctypes.c_void_p,
                 ctypes.c_ulong,
@@ -374,6 +438,110 @@ class X11Tracker(BaseTracker):
         self._above_state: dict[int, bool] = {}
         self._last_geom: dict[int, tuple[int, int, int, int]] = {}
         self._restack_state: dict[int, tuple[int, float]] = {}
+        self._last_shape: dict[int, tuple] = {}
+        self._watched_window: int = 0
+        self._geom_watchers: list[Callable[[], None]] = []
+        self._content_insets: dict[int, tuple[int, int, int, int]] = {}
+        self._fast_target: TargetWindow | None = None
+        self._pass_through = False
+        self._shell_layer = self._shell_request = None
+        self._shell_retry = 0.0
+        self._shell = None
+        if any(name in desktop_environment() for name in ("gnome", "ubuntu")):
+            try:
+                self._shell = Gio.DBusProxy.new_for_bus_sync(
+                    Gio.BusType.SESSION, Gio.DBusProxyFlags.DO_NOT_AUTO_START | Gio.DBusProxyFlags.DO_NOT_LOAD_PROPERTIES,
+                    None, GNOME_DBUS_NAME, GNOME_DBUS_PATH, GNOME_DBUS_NAME, None,
+                )
+                self._shell.connect("notify::g-name-owner", self._shell_changed)
+                self._shell.connect("g-signal", self._shell_signal)
+            except GLib.Error as exc:
+                log(f"GNOME X11 扩展连接失败，保留独立浮层：{exc}")
+
+        # Event-driven following: subscribe to ConfigureNotify on the tracked window
+        # so drags/resizes are mirrored within one main-loop turn instead of waiting
+        # for the 66ms poll tick.
+        x11 = self.x11
+        x11.XConnectionNumber.argtypes = [ctypes.c_void_p]
+        x11.XConnectionNumber.restype = ctypes.c_int
+        x11.XSelectInput.argtypes = [ctypes.c_void_p, ctypes.c_ulong, ctypes.c_long]
+        x11.XPending.argtypes = [ctypes.c_void_p]
+        x11.XPending.restype = ctypes.c_int
+        x11.XNextEvent.argtypes = [ctypes.c_void_p, ctypes.c_void_p]
+        # Queries on the main connection can pull pending events into Xlib's
+        # queue without waking GLib. Keep the subscription on its own socket.
+        self._event_dpy = x11.XOpenDisplay(None) or self.dpy
+        _X11_ACTIVE_DISPLAYS.add(int(self._event_dpy))
+        self._parent_is_root = False
+        x11.XQueryTree.argtypes = [
+            ctypes.c_void_p, ctypes.c_ulong, ctypes.POINTER(ctypes.c_ulong),
+            ctypes.POINTER(ctypes.c_ulong), ctypes.POINTER(ctypes.POINTER(ctypes.c_ulong)),
+            ctypes.POINTER(ctypes.c_uint),
+        ]
+        self._watched_size: tuple[int, int] | None = None
+        self._motion_event: _XConfigureEvent | None = None
+        self._event_buffer = (ctypes.c_long * 24)()
+        self._event_source_id = GLib.io_add_watch(
+            x11.XConnectionNumber(self._event_dpy),
+            GLib.PRIORITY_HIGH,
+            GLib.IOCondition.IN,
+            self._on_x_readable,
+        )
+
+    def _on_x_readable(self, _fd, _cond) -> bool:
+        # Drain the whole queue first, then dispatch once: a drag queues dozens of
+        # ConfigureNotify events per frame, and running a sync per event multiplies
+        # round trips for no visible gain.
+        latest = None
+        while self.x11.XPending(self._event_dpy):
+            self.x11.XNextEvent(self._event_dpy, ctypes.byref(self._event_buffer))
+            event = _XConfigureEvent.from_buffer_copy(self._event_buffer)
+            if event.window == self._watched_window:
+                if event.type == 21:  # ReparentNotify: coordinates may now be frame-relative.
+                    self._parent_is_root = False
+                latest = event if event.type == 22 else None  # ConfigureNotify
+        if latest is not None:
+            self._motion_event = latest
+            try:
+                for cb in list(self._geom_watchers):
+                    cb()
+            finally:
+                self._motion_event = None
+        return True
+
+    def watch_window_geometry(self, callback: Callable[[], None]) -> None:
+        if callback not in self._geom_watchers:
+            self._geom_watchers.append(callback)
+
+    def unwatch_window_geometry(self, callback: Callable[[], None]) -> None:
+        if callback in self._geom_watchers:
+            self._geom_watchers.remove(callback)
+
+    def _watch_target(self, win: int) -> None:
+        if win == self._watched_window:
+            return
+        if self._watched_window:
+            try:
+                self.x11.XSelectInput(self._event_dpy, self._watched_window, 0)
+            except Exception:
+                pass
+        self._watched_window = win
+        self._watched_size = None
+        self._parent_is_root = False
+        if win:
+            # StructureNotifyMask = (1L << 17); StructureNotify also covers
+            # ConfigureNotify emitted when the WM moves or resizes the window.
+            self.x11.XSelectInput(self._event_dpy, win, 1 << 17)
+        self.x11.XFlush(self._event_dpy)
+        if win:
+            root, parent = ctypes.c_ulong(), ctypes.c_ulong()
+            children = ctypes.POINTER(ctypes.c_ulong)()
+            count = ctypes.c_uint()
+            if self.x11.XQueryTree(self.dpy, win, ctypes.byref(root), ctypes.byref(parent),
+                                   ctypes.byref(children), ctypes.byref(count)):
+                self._parent_is_root = parent.value == self.root
+                if children:
+                    self.x11.XFree(children)
 
     def _atom(self, name: str) -> int:
         if name not in self._atoms:
@@ -407,7 +575,10 @@ class X11Tracker(BaseTracker):
             count = nitems.value
             if actual_format.value == 32:
                 arr = ctypes.cast(data.value, ctypes.POINTER(ctypes.c_ulong))
-                return [int(arr[i]) for i in range(count)]
+                # Xlib stores 32-bit CARDINAL/WINDOW items in a long slot; on 64-bit
+                # systems sticky values such as _NET_WM_DESKTOP=0xFFFFFFFF arrive
+                # sign-extended as 0xFFFFFFFFFFFFFFFF. Mask so callers see 32 bits.
+                return [int(arr[i]) & 0xFFFFFFFF for i in range(count)]
             return []
         finally:
             self.x11.XFree(data)
@@ -441,6 +612,26 @@ class X11Tracker(BaseTracker):
         finally:
             self.x11.XFree(data)
 
+    def _opaque_content_rect(self, win: int, w: int, h: int) -> tuple[int, int, int, int] | None:
+        # Chromium/Electron windows reserve transparent CSD shadow margins inside the X
+        # window; the visible UI is the _NET_WM_OPAQUE_REGION bbox, not the full window.
+        vals = self._get_prop_ulongs(win, "_NET_WM_OPAQUE_REGION")
+        if not vals:
+            return None
+        rects = [(vals[i], vals[i + 1], vals[i + 2], vals[i + 3]) for i in range(0, len(vals) - 3, 4)]
+        rects = [r for r in rects if r[2] > 0 and r[3] > 0]
+        if not rects:
+            return None
+        x0 = min(r[0] for r in rects)
+        y0 = min(r[1] for r in rects)
+        x1 = max(r[0] + r[2] for r in rects)
+        y1 = max(r[1] + r[3] for r in rects)
+        if x0 < 0 or y0 < 0 or x1 > w or y1 > h:
+            return None
+        if x1 - x0 < 300 or y1 - y0 < 200:
+            return None
+        return (x0, y0, x1 - x0, y1 - y0)
+
     def _window_rect(self, win: int) -> tuple[int, int, int, int, bool] | None:
         attrs = _XWindowAttributes()
         if not self.x11.XGetWindowAttributes(self.dpy, win, ctypes.byref(attrs)):
@@ -454,7 +645,24 @@ class X11Tracker(BaseTracker):
             self.dpy, win, self.root, 0, 0, ctypes.byref(rx), ctypes.byref(ry), ctypes.byref(child)
         ):
             return None
-        return (int(rx.value), int(ry.value), int(attrs.width), int(attrs.height), True)
+        x = int(rx.value)
+        y = int(ry.value)
+        w = int(attrs.width)
+        h = int(attrs.height)
+        if win == self._watched_window:
+            self._watched_size = (w, h)
+        content = self._opaque_content_rect(win, w, h)
+        if content is None and self._content_insets.get(win):
+            # _NET_WM_OPAQUE_REGION is conventionally absent on overrides and some
+            # toolkits; re-reading it on every call would cost a round trip. Electron
+            # windows keep it stable, so remember the last successful bbox.
+            content = self._content_insets[win]
+        elif content is not None:
+            self._content_insets[win] = content
+        if content is not None:
+            cx, cy, cw, ch = content
+            return (x + cx, y + cy, cw, ch, True)
+        return (x, y, w, h, True)
 
     def _window_title(self, win: int) -> str:
         return self._get_prop_str(win, "_NET_WM_NAME") or self._get_prop_str(win, "WM_NAME")
@@ -515,12 +723,12 @@ class X11Tracker(BaseTracker):
 
         best: tuple[int, TargetWindow, int] | None = None
         for idx, wid in enumerate(stack):
-            title = self._window_title(wid)
-            if title == OVERLAY_TITLE:
-                continue
             pids = self._get_prop_ulongs(wid, "_NET_WM_PID")
             wpid = pids[0] if pids else 0
-            if wpid == own_pid:
+            if wpid == own_pid or (not title_hint and target_pid is not None and wpid != target_pid):
+                continue
+            title = self._window_title(wid)
+            if title == OVERLAY_TITLE:
                 continue
             states = self._window_states(wid)
             if hidden_atom in states:
@@ -533,14 +741,10 @@ class X11Tracker(BaseTracker):
             if title_hint:
                 if title_hint.lower() not in title.lower():
                     continue
-            else:
-                if target_pid is not None:
-                    if wpid != target_pid:
-                        continue
-                else:
-                    wm_class = self._get_prop_str(wid, "WM_CLASS").lower()
-                    if "antigravity" not in wm_class and not is_antigravity_main_process(wpid, own_pid=own_pid):
-                        continue
+            elif target_pid is None:
+                wm_class = self._get_prop_str(wid, "WM_CLASS").lower()
+                if "antigravity" not in wm_class and not is_antigravity_main_process(wpid, own_pid=own_pid):
+                    continue
 
             rect = self._window_rect(wid)
             if not rect:
@@ -569,6 +773,7 @@ class X11Tracker(BaseTracker):
         _, tw, target_idx = best
         covered = False
         fully_covered = False
+        occluders: list[tuple[int, int, int, int]] = []
         tx1, ty1, tx2, ty2 = tw.x, tw.y, tw.x + tw.width, tw.y + tw.height
         for wid in stack[target_idx + 1 :]:
             if self._window_title(wid) == OVERLAY_TITLE:
@@ -586,97 +791,263 @@ class X11Tracker(BaseTracker):
             ox, oy, ow, oh, _ = rect
             if ox < tx2 and (ox + ow) > tx1 and oy < ty2 and (oy + oh) > ty1:
                 covered = True
+                occluders.append((ox, oy, ow, oh))
                 if ox <= tx1 and oy <= ty1 and (ox + ow) >= tx2 and (oy + oh) >= ty2:
                     fully_covered = True
         tw.covered_by_other = covered
         tw.fully_covered = fully_covered
+        tw.occluders = occluders
         return tw
+
+    def prepare_overlay(self, gtk_window) -> None:
+        # Before mapping, let X11 move this non-interactive surface directly
+        # instead of sending each motion through the WM's ConfigureRequest path.
+        xid = self._overlay_xid(gtk_window)
+        if not xid or not self.xext:
+            return
+        gtk_window.get_display().sync()  # GDK and the tracker use separate connections.
+        attrs = _XSetWindowAttributes(override_redirect=1)
+        self.x11.XChangeWindowAttributes(self.dpy, xid, 1 << 9, ctypes.byref(attrs))  # CWOverrideRedirect
+        actual = _XWindowAttributes()
+        if self.x11.XGetWindowAttributes(self.dpy, xid, ctypes.byref(actual)) and actual.override_redirect:
+            self._direct_xid = xid
 
     def attach_overlay(self, gtk_window, target: TargetWindow, title_hint: str | None = None) -> None:
         xid = self._overlay_xid(gtk_window)
         if not xid:
             return
+        try:
+            self._watch_target(int(target.window_id))
+        except (TypeError, ValueError):
+            pass
         self._above_state.pop(xid, None)
         self._last_geom.pop(xid, None)
         self._restack_state.pop(xid, None)
-        self._send_wm_state(xid, self._NET_WM_STATE_ADD, "_NET_WM_STATE_SKIP_TASKBAR", "_NET_WM_STATE_SKIP_PAGER")
+        self._last_shape.pop(xid, None)
+        if xid != self._direct_xid:
+            self._send_wm_state(xid, self._NET_WM_STATE_ADD, "_NET_WM_STATE_SKIP_TASKBAR", "_NET_WM_STATE_SKIP_PAGER")
         self.sync_overlay(gtk_window, target, True, title_hint=title_hint)
+
+    def _shell_changed(self, *_args) -> None:
+        self._shell_request = self._shell_layer = None
+        self._shell_retry = 0.0
+
+    def _shell_signal(self, _proxy, _sender, name, params) -> None:
+        if name == "X11Released" and params.unpack()[0] == self._direct_xid:
+            self._shell_changed()
+
+    def _release_layer(self) -> None:
+        state = self._shell_request or self._shell_layer
+        if state:
+            self._shell_changed()
+            self._shell.call("ReleaseX11", GLib.Variant("(u)", (state[0],)),
+                             Gio.DBusCallFlags.NO_AUTO_START, 500, None, None)
+
+    def _layer_ready(self, proxy, result, request) -> None:
+        try:
+            bound = proxy.call_finish(result).unpack() == (True,)
+        except GLib.Error:
+            bound = False
+        if request is not self._shell_request:
+            return
+        if not bound:
+            self._release_layer()
+            self._shell_retry = time.monotonic() + 2
+            return
+        if not self._shell_layer:
+            log("GNOME X11 已绑定循环背景，窗口移动由合成器处理")
+        self._shell_request = None
+        self._shell_layer = request
+        self._park_source(request[0], *request[-2:])
+
+    def _bind_layer(self, xid: int, target: TargetWindow) -> None:
+        if (not self._shell or not self._pass_through or not self._shell.get_name_owner()
+                or self._shell_request or target.pid <= 0 or time.monotonic() < self._shell_retry):
+            return
+        win = int(target.window_id)
+        dx, dy = self._content_insets.get(win, (0, 0))[:2]
+        request = (xid, win, target.pid, dx, dy, target.width, target.height)
+        if request == self._shell_layer:
+            return
+        self._shell_request = request
+        self._shell.call("BindX11", GLib.Variant("(uuiiiii)", request),
+                         Gio.DBusCallFlags.NO_AUTO_START, 1000, None, self._layer_ready, request)
+
+    def _park_source(self, xid: int, width: int, height: int) -> None:
+        # GTK can stop painting a fully off-screen surface after a pause. Keep
+        # one pixel inside the root; Shell has already made the source transparent
+        # and the X11 input region is empty. Only the clone should be visible.
+        parked = (1 - width, 1 - height, width, height)
+        if self._last_geom.get(xid) == parked:
+            return
+        self.x11.XMoveResizeWindow(self.dpy, xid, *parked)
+        self._last_geom[xid] = parked
+        self._apply_overlay_shape(xid, parked, [])
+        self.x11.XFlush(self.dpy)
+
+    def _apply_overlay_shape(self, xid: int, geom: tuple[int, int, int, int],
+                             occluders: list[tuple[int, int, int, int]]) -> None:
+        # Mutter ignores cross-client _NET_RESTACK_WINDOW requests, and toggling
+        # ABOVE makes the overlay dip below the target for a frame, which reads as
+        # flicker. Instead the overlay stays ABOVE forever and the parts covered by
+        # windows above the target are cut out of its bounding shape.
+        gx, gy, gw, gh = geom
+        gx2, gy2 = gx + gw, gy + gh
+        cuts = []
+        for ox, oy, ow, oh in occluders:
+            cx1, cy1 = max(gx, ox), max(gy, oy)
+            cx2, cy2 = min(gx2, ox + ow), min(gy2, oy + oh)
+            if cx2 > cx1 and cy2 > cy1:
+                cuts.append((cx1 - gx, cy1 - gy, cx2 - cx1, cy2 - cy1))
+        key = (gw, gh, tuple(cuts))
+        if self._last_shape.get(xid) == key:
+            return
+        self._last_shape[xid] = key
+        if not self.xext:
+            return
+        # Subtract from a fresh local rectangle; old cuts must not trail a drag.
+        rect = _XRectangle(0, 0, gw, gh)
+        self.xext.XShapeCombineRectangles(
+            self.dpy, xid, self._SHAPE_BOUNDING, 0, 0, ctypes.byref(rect), 1, self._SHAPE_SET, 0
+        )
+        if not cuts:
+            return
+        rects = (_XRectangle * len(cuts))(*(_XRectangle(x, y, w, h) for x, y, w, h in cuts))
+        self.xext.XShapeCombineRectangles(
+            self.dpy, xid, self._SHAPE_BOUNDING, 0, 0, rects, len(cuts), self._SHAPE_SUBTRACT, 0
+        )
 
     def sync_overlay(self, gtk_window, target: TargetWindow, visible: bool, title_hint: str | None = None) -> None:
         xid = self._overlay_xid(gtk_window)
         if not xid:
             return
         if not visible:
+            self._release_layer()
             self._above_state.pop(xid, None)
             self._last_geom.pop(xid, None)
             self._restack_state.pop(xid, None)
+            self._last_shape.pop(xid, None)
             return
         sent = False
         geom = (target.x, target.y, max(1, target.width), max(1, target.height))
-        if self._last_geom.get(xid) != geom:
+        self._fast_target = target
+        if xid == self._direct_xid:
+            state = self._shell_request or self._shell_layer
+            if state and state[1] != int(target.window_id):
+                self._release_layer()
+            self._bind_layer(xid, target)
+            self.move_overlay(gtk_window, geom, target.occluders)
+            return
+        # Don't trust the cached geometry: the WM can resize/move the overlay on its
+        # own (edge tiling, maximize, user drags), so verify the real window each tick.
+        actual = self._window_rect(xid)
+        if actual is not None:
+            ax, ay, aw, ah, _ = actual
+            if (ax, ay, aw, ah) != geom:
+                self.x11.XMoveResizeWindow(self.dpy, xid, geom[0], geom[1], geom[2], geom[3])
+                sent = True
+        elif self._last_geom.get(xid) != geom:
             self.x11.XMoveResizeWindow(self.dpy, xid, geom[0], geom[1], geom[2], geom[3])
-            self._last_geom[xid] = geom
             sent = True
-        want_above = not target.covered_by_other
-        if self._above_state.get(xid) != want_above:
-            self._send_wm_state(
-                xid,
-                self._NET_WM_STATE_ADD if want_above else self._NET_WM_STATE_REMOVE,
-                "_NET_WM_STATE_ABOVE",
-            )
-            self._above_state[xid] = want_above
+        self._last_geom[xid] = geom
+        bad_states = [
+            name
+            for name in ("_NET_WM_STATE_MAXIMIZED_VERT", "_NET_WM_STATE_MAXIMIZED_HORZ", "_NET_WM_STATE_FULLSCREEN")
+            if self._atom(name) in self._window_states(xid)
+        ]
+        if bad_states:
+            self._send_wm_state(xid, self._NET_WM_STATE_REMOVE, *bad_states[:2])
             sent = True
-        if not want_above and not target.fully_covered:
-            try:
-                target_xid = int(target.window_id)
-            except (TypeError, ValueError):
-                target_xid = 0
-            if target_xid > 0:
-                now = time.monotonic()
-                prev = self._restack_state.get(xid)
-                need_restack = prev is None or prev[0] != target_xid
-                if not need_restack and (now - prev[1]) >= 0.5:
-                    stack = self._get_prop_ulongs(self.root, "_NET_CLIENT_LIST_STACKING")
-                    if xid in stack and target_xid in stack and stack.index(xid) < stack.index(target_xid):
-                        need_restack = True
-                    else:
-                        self._restack_state[xid] = (target_xid, now)
-                if need_restack:
-                    self._send_restack_window(xid, target_xid, self._STACK_ABOVE)
-                    self._restack_state[xid] = (target_xid, now)
-                    sent = True
-        else:
-            self._restack_state.pop(xid, None)
+        if not self._above_state.get(xid):
+            self._send_wm_state(xid, self._NET_WM_STATE_ADD, "_NET_WM_STATE_ABOVE")
+            self._above_state[xid] = True
+            sent = True
+        self._apply_overlay_shape(xid, geom, target.occluders)
+        self._restack_state.pop(xid, None)
         if sent:
             self.x11.XFlush(self.dpy)
 
+    def target_geometry(self, target: TargetWindow) -> tuple[int, int, int, int] | None:
+        win = int(target.window_id)
+        event = self._motion_event
+        # ICCCM: synthetic moves carry root coordinates. Native events can
+        # be frame-relative; resizes also need fresh opaque-region bounds.
+        if (event is not None and event.window == win and (event.send_event or self._parent_is_root)
+                and not event.border_width and (event.width, event.height) == self._watched_size):
+            dx, dy, width, height = self._content_insets.get(win, (0, 0, event.width, event.height))
+            return event.x + dx, event.y + dy, width, height
+        rect = self._window_rect(win)
+        return rect[:4] if rect else None
+
+    def move_overlay(self, gtk_window, geom: tuple[int, int, int, int],
+                     occluders: list[tuple[int, int, int, int]]) -> None:
+        xid = self._overlay_xid(gtk_window)
+        if not xid:
+            return
+        if self._shell_layer and self._shell_layer[0] == xid:
+            self._park_source(xid, *geom[2:])
+            return
+        if self._last_geom.get(xid) != geom:
+            self.x11.XMoveResizeWindow(self.dpy, xid, *geom)
+            self._last_geom[xid] = geom
+        self._apply_overlay_shape(xid, geom, occluders)
+        self.x11.XFlush(self.dpy)
+
+    def sync_overlay_fast(self, gtk_window, title_hint: str | None = None) -> bool:
+        target = self._fast_target
+        if target is None:
+            return False
+        geom = self.target_geometry(target)
+        if geom is None:
+            return False
+        self.move_overlay(gtk_window, geom, target.occluders)
+        return True
+
     def detach_overlay(self, gtk_window) -> None:
         xid = self._overlay_xid(gtk_window)
+        self._release_layer()
+        self._fast_target = None
+        self._pass_through = False
         if xid:
+            if xid == self._direct_xid:
+                self._direct_xid = None
             self._above_state.pop(xid, None)
             self._last_geom.pop(xid, None)
             self._restack_state.pop(xid, None)
+            self._last_shape.pop(xid, None)
 
     def set_click_through(self, gtk_window, enabled: bool) -> None:
         xid = self._overlay_xid(gtk_window)
         if not xid or not self.xext:
             return
+        self._pass_through = enabled
         if enabled:
             rect = _XRectangle(0, 0, 0, 0)
             self.xext.XShapeCombineRectangles(
                 self.dpy, xid, self._SHAPE_INPUT, 0, 0, ctypes.byref(rect), 0, self._SHAPE_SET, 0
             )
         else:
-            w = max(1, gtk_window.get_width() or 1920)
-            h = max(1, gtk_window.get_height() or 1080)
-            rect = _XRectangle(0, 0, w, h)
-            self.xext.XShapeCombineRectangles(
-                self.dpy, xid, self._SHAPE_INPUT, 0, 0, ctypes.byref(rect), 1, self._SHAPE_SET, 0
+            # Restore the default full input shape. A GTK logical-size rectangle
+            # would clip the right side on HiDPI and go stale on resize.
+            self.xext.XShapeCombineMask(
+                self.dpy, xid, self._SHAPE_INPUT, 0, 0, 0, self._SHAPE_SET
             )
         self.x11.XFlush(self.dpy)
+        if enabled and getattr(self, "_fast_target", None) and xid == self._direct_xid:
+            self._bind_layer(xid, self._fast_target)
 
     def close(self) -> None:
         if getattr(self, "dpy", None):
+            self._release_layer()
+            if self._shell:
+                self._shell.disconnect_by_func(self._shell_changed)
+                self._shell.disconnect_by_func(self._shell_signal)
+            if getattr(self, "_event_source_id", 0):
+                GLib.source_remove(self._event_source_id)
+                self._event_source_id = 0
+            if self._event_dpy != self.dpy:
+                _X11_ACTIVE_DISPLAYS.discard(int(self._event_dpy))
+                self.x11.XCloseDisplay(self._event_dpy)
             _X11_ACTIVE_DISPLAYS.discard(int(self.dpy))
             self.x11.XCloseDisplay(self.dpy)
             self.dpy = None
@@ -1398,6 +1769,7 @@ def create_tracker() -> BaseTracker:
             return X11Tracker()
         except Exception as exc:
             log(f"X11 追踪初始化失败：{exc}")
+            return FallbackTracker("X11 窗口追踪不可用，已跳过自动覆盖")
 
     de = desktop_environment()
     if "gnome" in de or "ubuntu" in de:

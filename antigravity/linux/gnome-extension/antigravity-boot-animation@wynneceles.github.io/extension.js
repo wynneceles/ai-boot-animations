@@ -1,10 +1,11 @@
-// GNOME Shell 45–50 companion extension for Antigravity Boot Animation (Linux Wayland).
+// GNOME Shell 45–50 companion extension for Antigravity Boot Animation (Linux).
 // Tracks Antigravity window geometry & stacking without modifying Antigravity itself.
 // Copyright (C) 2026 wynneceles
 // Licensed under the GNU General Public License v3.
 
 import GLib from 'gi://GLib';
 import Gio from 'gi://Gio';
+import Clutter from 'gi://Clutter';
 import Meta from 'gi://Meta';
 
 import * as Main from 'resource:///org/gnome/shell/ui/main.js';
@@ -17,6 +18,22 @@ const OVERLAY_DEFAULT_TITLE = 'AntigravityBootAnimationOverlay';
 const IFACE_XML = `
 <node>
   <interface name="${BUS_NAME}">
+    <method name="BindX11">
+      <arg type="u" name="overlay" direction="in"/>
+      <arg type="u" name="target" direction="in"/>
+      <arg type="i" name="pid" direction="in"/>
+      <arg type="i" name="left" direction="in"/>
+      <arg type="i" name="top" direction="in"/>
+      <arg type="i" name="width" direction="in"/>
+      <arg type="i" name="height" direction="in"/>
+      <arg type="b" name="bound" direction="out"/>
+    </method>
+    <method name="ReleaseX11">
+      <arg type="u" name="overlay" direction="in"/>
+    </method>
+    <signal name="X11Released">
+      <arg type="u" name="overlay"/>
+    </signal>
     <method name="Ping">
       <arg type="b" name="ok" direction="out"/>
     </method>
@@ -113,12 +130,18 @@ export default class AntigravityBootHelperExtension extends Extension {
         this._dbusConn = null;
         this._nameOwnerSubId = 0;
 
-        this._installSkipTaskbarPatch();
+        this._x11 = null;
+        this._pendingX11 = new Map();
         this._exportDbus();
-        this._connectGlobalSignals();
+        if (Meta.is_wayland_compositor()) {
+            this._installSkipTaskbarPatch();
+            this._connectGlobalSignals();
+        }
     }
 
     disable() {
+        this._pendingX11.clear();
+        this._releaseX11();
         if (this._syncIdleId) {
             GLib.source_remove(this._syncIdleId);
             this._syncIdleId = 0;
@@ -138,7 +161,8 @@ export default class AntigravityBootHelperExtension extends Extension {
             Main.overview.disconnect(id);
         this._overviewSignals = [];
 
-        this._restoreSkipTaskbarPatch();
+        if (Meta.is_wayland_compositor())
+            this._restoreSkipTaskbarPatch();
 
         if (this._nameOwnerSubId && this._dbusConn) {
             try {
@@ -214,6 +238,9 @@ export default class AntigravityBootHelperExtension extends Extension {
                             if (newOwner !== '')
                                 return;
                             this._senderPids.delete(name);
+                            this._pendingX11.delete(name);
+                            if (this._x11?.sender === name)
+                                this._releaseX11();
                             if (this._overlaySender && name === this._overlaySender) {
                                 this._disconnectTarget();
                                 this._disconnectOverlay();
@@ -595,6 +622,88 @@ export default class AntigravityBootHelperExtension extends Extension {
         );
     }
 
+    _layoutX11(dst) {
+        const {clone, bounds: {left, top, width, height}} = this._x11;
+        const rect = dst.frame_rect_to_client_rect(dst.get_frame_rect());
+        const buffer = dst.get_buffer_rect();
+        clone.set_position(rect.x - buffer.x + left, rect.y - buffer.y + top);
+        clone.set_size(Math.max(0, Math.min(width, rect.width - left)),
+            Math.max(0, Math.min(height, rect.height - top)));
+    }
+
+    _releaseX11(destroyed = null) {
+        const layer = this._x11;
+        if (!layer)
+            return;
+        this._x11 = null;
+        for (const [obj, id] of layer.signals)
+            obj.disconnect(id);
+        layer.clone.destroy();
+        if (layer.source !== destroyed && layer.source.get_parent())
+            layer.source.opacity = layer.opacity;
+        if (destroyed)
+            this._dbusImpl?.emit_signal('X11Released', new GLib.Variant('(u)', [layer.xid]));
+    }
+
+    ReleaseX11Async([xid], invocation) {
+        const sender = invocation.get_sender();
+        if (this._pendingX11.get(sender)?.xid === xid)
+            this._pendingX11.delete(sender);
+        if (this._x11?.sender === sender && this._x11.xid === xid)
+            this._releaseX11();
+        invocation.return_value(null);
+    }
+
+    BindX11Async([xid, target, pid, left, top, width, height], invocation) {
+        const sender = invocation.get_sender();
+        // A release or remap can overtake the asynchronous PID lookup.
+        this._pendingX11.set(sender, {xid, invocation});
+        this._resolveCallerPid(invocation, caller => {
+            const reply = ok => invocation.return_value(new GLib.Variant('(b)', [ok]));
+            if (this._pendingX11.get(sender)?.invocation !== invocation)
+                return reply(false);
+            this._pendingX11.delete(sender);
+            if (Meta.is_wayland_compositor() || !this._isAuthorizedCallerPid(caller) ||
+                (this._x11 && this._x11.sender !== sender))
+                return reply(false);
+            try {
+                // Mutter's get_id() is a stable sequence, not the X11 client ID.
+                const windows = global.get_window_actors().map(a => a.get_meta_window());
+                const lookup = id => windows.find(w => w?.get_description() === `0x${id.toString(16)}`);
+                const src = lookup(xid);
+                const dst = lookup(target);
+                if (!src?.is_override_redirect() || src.get_pid() !== caller ||
+                    src.get_title() !== OVERLAY_DEFAULT_TITLE || !this._isAntigravityWindow(dst) ||
+                    pid <= 0 || dst.get_pid() !== pid || left < 0 || top < 0 || width <= 0 || height <= 0)
+                    return reply(false);
+                const source = src.get_compositor_private();
+                const parent = dst.get_compositor_private();
+                const client = dst.frame_rect_to_client_rect(dst.get_frame_rect());
+                if (!source || !parent || left + width > client.width || top + height > client.height)
+                    return reply(false);
+
+                if (this._x11?.source !== source || this._x11.parent !== parent) {
+                    this._releaseX11();
+                    const clone = new Clutter.Clone({source, reactive: false, clip_to_allocation: true});
+                    const signals = [];
+                    this._x11 = {sender, xid, source, parent, clone, signals, opacity: source.opacity};
+                    parent.add_child(clone);
+                    source.opacity = 0;
+                    signals.push([dst, dst.connect('size-changed', () => this._layoutX11(dst))]);
+                    for (const actor of [source, parent])
+                        signals.push([actor, actor.connect('destroy', () => this._releaseX11(actor))]);
+                }
+                this._x11.bounds = {left, top, width, height};
+                this._layoutX11(dst);
+                reply(true);
+            } catch (e) {
+                this._releaseX11();
+                console.warn(`Antigravity X11 layer: ${e}`);
+                reply(false);
+            }
+        });
+    }
+
     Ping() {
         return true;
     }
@@ -637,6 +746,10 @@ export default class AntigravityBootHelperExtension extends Extension {
     }
 
     AttachOverlayAsync([overlayPid, overlayTitle, targetPid, titleHint], invocation) {
+        if (!Meta.is_wayland_compositor()) {
+            invocation.return_dbus_error('org.freedesktop.DBus.Error.NotSupported', 'Wayland only');
+            return;
+        }
         this._resolveCallerPid(invocation, callerPid => {
             if (!this._dbusImpl) {
                 invocation.return_dbus_error('org.freedesktop.DBus.Error.Failed', 'Extension disabled');
