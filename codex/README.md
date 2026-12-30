@@ -6,7 +6,10 @@
 
 给 ChatGPT 桌面端（Mac，Codex 也是同一个应用）加一段开机动画：每次打开 ChatGPT，先在窗口上播放一段淡紫龙娘的塔罗牌开屏，进入循环画面后慢慢透出真正的 ChatGPT 界面，留下一层半透明的动态背景。
 
-![预览](docs/preview.jpg)
+<p align="center">
+  <a href="docs/preview.jpg"><img src="docs/preview.jpg" width="49%" alt="GPT · 星空塔罗" title="GPT · 星空塔罗"></a>
+  <a href="docs/preview-sword.jpg"><img src="docs/preview-sword.jpg" width="49%" alt="GPT · 龙娘拔剑" title="GPT · 龙娘拔剑"></a>
+</p>
 
 - 🎬 **开屏动画**：发光线稿 → 化为实体 → 展翅、七张塔罗牌亮起 → 牌化作光带环绕 → 光汇入手心成牌 → 甩牌挡嘴，带音效、英文配音和花体字幕
 - 🌙 **循环背景**：开屏结束后半透明循环播放，点击直接穿透到 ChatGPT，不影响使用

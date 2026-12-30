@@ -6,7 +6,10 @@
 
 Add a boot animation to Google's AI coding tool Antigravity (macOS / Windows): every time you open Antigravity, an intro featuring the twin-blade Gemini girl plays over the window, then fades out into a looping scene that gradually reveals the real Antigravity UI underneath a translucent animated background.
 
-![Preview](docs/preview.jpg)
+<p align="center">
+  <a href="docs/preview.jpg"><img src="docs/preview.jpg" width="49%" alt="Gemini · Twin Blades" title="Gemini · Twin Blades"></a>
+  <a href="docs/preview-moon.jpg"><img src="docs/preview-moon.jpg" width="49%" alt="Gemini · Moonlit Sword Dance" title="Gemini · Moonlit Sword Dance"></a>
+</p>
 
 - 🎬 **Intro animation**: glowing line art → materializing → starlight at the blade tips → twin blades clashing, with sound effects, English voiceover, and subtitles
 - 🔁 **Looping background**: plays translucently in a loop after the intro finishes; clicks pass straight through to Antigravity without getting in your way

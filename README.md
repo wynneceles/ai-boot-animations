@@ -48,11 +48,13 @@
 更多动画陆续加入。
 
 <p align="center">
-  <a href="claude/"><img src="claude/docs/preview.jpg" width="49%" alt="Claude 开机动画预览"></a>
-  <a href="codex/"><img src="codex/docs/preview.jpg" width="49%" alt="GPT 开机动画预览"></a>
+  <a href="claude/"><img src="claude/docs/preview.jpg" width="32%" alt="Claude · 月下持剑" title="Claude · 月下持剑"></a>
+  <a href="codex/"><img src="codex/docs/preview.jpg" width="32%" alt="GPT · 星空塔罗" title="GPT · 星空塔罗"></a>
+  <a href="antigravity/"><img src="antigravity/docs/preview.jpg" width="32%" alt="Gemini · 双剑" title="Gemini · 双剑"></a>
   <br>
-  <a href="antigravity/"><img src="antigravity/docs/preview.jpg" width="49%" alt="Gemini 开机动画预览"></a>
-  <a href="deepseek/"><img src="deepseek/docs/preview.jpg" width="49%" alt="DeepSeek 开机动画预览"></a>
+  <a href="deepseek/"><img src="deepseek/docs/preview.jpg" width="32%" alt="DeepSeek · 深海弓手" title="DeepSeek · 深海弓手"></a>
+  <a href="codex/"><img src="codex/docs/preview-sword.jpg" width="32%" alt="GPT · 龙娘拔剑" title="GPT · 龙娘拔剑"></a>
+  <a href="antigravity/"><img src="antigravity/docs/preview-moon.jpg" width="32%" alt="Gemini · 月下舞剑" title="Gemini · 月下舞剑"></a>
 </p>
 
 ## 安装

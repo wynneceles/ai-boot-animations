@@ -48,11 +48,13 @@ Add boot animations to AI desktop apps on macOS, Windows, and Linux (Linux curre
 More animations coming soon.
 
 <p align="center">
-  <a href="claude/README.en.md"><img src="claude/docs/preview.jpg" width="49%" alt="Claude boot animation preview"></a>
-  <a href="codex/README.en.md"><img src="codex/docs/preview.jpg" width="49%" alt="GPT boot animation preview"></a>
+  <a href="claude/README.en.md"><img src="claude/docs/preview.jpg" width="32%" alt="Claude · Moonlit Blade" title="Claude · Moonlit Blade"></a>
+  <a href="codex/README.en.md"><img src="codex/docs/preview.jpg" width="32%" alt="GPT · Starry Tarot" title="GPT · Starry Tarot"></a>
+  <a href="antigravity/README.en.md"><img src="antigravity/docs/preview.jpg" width="32%" alt="Gemini · Twin Blades" title="Gemini · Twin Blades"></a>
   <br>
-  <a href="antigravity/README.en.md"><img src="antigravity/docs/preview.jpg" width="49%" alt="Gemini boot animation preview"></a>
-  <a href="deepseek/README.en.md"><img src="deepseek/docs/preview.jpg" width="49%" alt="DeepSeek boot animation preview"></a>
+  <a href="deepseek/README.en.md"><img src="deepseek/docs/preview.jpg" width="32%" alt="DeepSeek · Deep-Sea Archer" title="DeepSeek · Deep-Sea Archer"></a>
+  <a href="codex/README.en.md"><img src="codex/docs/preview-sword.jpg" width="32%" alt="GPT · Dragon Girl Drawing Her Sword" title="GPT · Dragon Girl Drawing Her Sword"></a>
+  <a href="antigravity/README.en.md"><img src="antigravity/docs/preview-moon.jpg" width="32%" alt="Gemini · Moonlit Sword Dance" title="Gemini · Moonlit Sword Dance"></a>
 </p>
 
 ## Install

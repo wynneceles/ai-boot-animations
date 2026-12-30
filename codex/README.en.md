@@ -6,7 +6,10 @@
 
 Add a boot animation to the ChatGPT desktop app (macOS, which shares the same app as Codex): every time you open ChatGPT, an intro featuring a lavender dragon girl with tarot cards plays over the window, then fades out into a looping scene that gradually reveals the real ChatGPT UI underneath a translucent animated background.
 
-![Preview](docs/preview.jpg)
+<p align="center">
+  <a href="docs/preview.jpg"><img src="docs/preview.jpg" width="49%" alt="GPT · Starry Tarot" title="GPT · Starry Tarot"></a>
+  <a href="docs/preview-sword.jpg"><img src="docs/preview-sword.jpg" width="49%" alt="GPT · Dragon Girl Drawing Her Sword" title="GPT · Dragon Girl Drawing Her Sword"></a>
+</p>
 
 - 🎬 **Intro animation**: glowing line art → materializing → spreading wings, seven tarot cards lighting up → cards turning into swirling ribbons of light → light gathering into a card in her palm → flicking the card over her lips, with sound effects, English voiceover, and cursive subtitles
 - 🌙 **Looping background**: plays translucently in a loop after the intro finishes; clicks pass straight through to ChatGPT without getting in your way
