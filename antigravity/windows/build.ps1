@@ -24,6 +24,7 @@ $refs = @("$wpf\PresentationFramework.dll", "$wpf\PresentationCore.dll", "$wpf\W
           "$fw\System.Xaml.dll", "$fw\System.Windows.Forms.dll", "$fw\System.Drawing.dll",
           "$fw\System.Web.Extensions.dll", "$fw\System.Core.dll", "$fw\System.Management.dll") | ForEach-Object { "/r:$_" }
 $cscArgs = @('/nologo', '/target:winexe', '/optimize+', '/codepage:65001', '/platform:anycpu', "/win32icon:$icoPath", "/out:$Out\AntigravityBootAnimation.exe") + $refs + @("$PSScriptRoot\src\AntigravityBootAnimation.cs")
+$cscArgs += @("$PSScriptRoot\src\MoonReveal.cs", "/resource:$PSScriptRoot\src\MoonReveal.gz,MoonReveal.gz")
 & $csc @cscArgs
 if ($LASTEXITCODE -ne 0) { throw "编译失败" }
 New-Item -ItemType Directory -Force -Path "$Out\assets" | Out-Null

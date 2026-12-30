@@ -1110,6 +1110,7 @@ namespace AIBootAnimations
 
     public static class Dev
     {
+        public static string MoonShot;
         public static double LoopCutSec = 0;    // --loop-cut 秒：循环段放到这里就提前换播放器，接缝次数成倍增加，几分钟跑完平时几小时的接缝
         public static double StallTestSec = 0;  // --stall-test 秒：每隔这么久故意把正在放的播放器暂停，看自愈能不能接回来
         public static int StallMs = 3000;       // 画面多久没动算卡住
@@ -1204,6 +1205,10 @@ namespace AIBootAnimations
         IntPtr overlayH;
         HostForm host; HwndSource childSrc; IntPtr childH;   // Hosted 模式：外壳窗口和里面的 WPF 画面
         Grid grid, root;
+        readonly bool moonSurface;
+        MoonReveal moonReveal;
+        Image moonStill;
+        bool moonVideoEnded, moonPlaying, moonStillTried;
         int styleFixes;
         MediaElement intro, loopA, loopB, activeLoop;
         // 换播放器时：新的那个真正出帧之前，旧的一直盖在上面（不然机器忙的时候会闪黑）
@@ -1339,6 +1344,12 @@ namespace AIBootAnimations
             // 视频和字幕共用同一个可移动的 WPF 根元素。
             root = new Grid { Background = Brushes.Transparent, HorizontalAlignment = HorizontalAlignment.Left, VerticalAlignment = VerticalAlignment.Top }; // 位置大小由 PlaceContent 按目标窗口定
             root.Children.Add(grid);
+            moonSurface = moon && withIntro;
+            if (moonSurface)
+            {
+                root.ClipToBounds = true;
+                moonReveal = new MoonReveal(root);
+            }
             clickThrough = !withIntro;
             alpha = 0; // 开屏也从透明淡入（0.3 秒），不再一出现就整块黑屏盖上去
             if (withIntro)
@@ -1407,6 +1418,7 @@ namespace AIBootAnimations
 
         string SurfaceMode()
         {
+            if (moonSurface) return "perpixel";
             if (Dev.OverlayMode != "auto") return Dev.OverlayMode;
             // 黑底的原生外壳只能混合整窗。着色器抠出的透明像素需要逐像素合成。
             bool needsMask = config.ContrastOn && (config.LoopBackground || clickThrough);
@@ -1600,7 +1612,7 @@ namespace AIBootAnimations
                 m.MediaOpened += delegate
                 {
                     if (primed) return; primed = true;
-                    if ((m != activeLoop && m != handTo) || phase == Phase.Intro || !introGone || paused) { m.Pause(); m.Position = TimeSpan.Zero; }
+                    if ((m != activeLoop && m != handTo) || (!moonPlaying && (phase == Phase.Intro || !introGone)) || paused) { m.Pause(); m.Position = TimeSpan.Zero; }
                 };
                 m.Play();
             }
@@ -1727,7 +1739,7 @@ namespace AIBootAnimations
             if (config.StaticBackground && !isStatic)
             {
                 // 开屏尾巴还在放：等它放完自然定格。被「暂停」停在半路的话等不到放完，直接定格到最后一帧
-                if (!introGone && !paused) return;
+                if (!introGone && (!paused || moonReveal != null)) return;
                 var img = LoadStill();
                 if (img == null) return;
                 if (!introGone) { introGone = true; HideSubtitles(); }
@@ -2177,6 +2189,7 @@ namespace AIBootAnimations
                 // 开屏还盖在上面，循环播放器看不见：直接换成新样式的
                 swapFrom = null; swapTo = null; handFrom = null; handTo = null;
                 if (retiring != null) { DisposePlayer(retiring); retiring = null; }
+                moonPlaying = false;
                 DisposePlayer(loopA); DisposePlayer(loopB);
                 loopA = null; loopB = null; activeLoop = null;
                 CreateLoops();
@@ -2296,9 +2309,77 @@ namespace AIBootAnimations
             }
         }
 
+        // The normal video keeps playing for audio and MediaEnded. Only the
+        // background grid receives residual opacity. The sword is its sibling.
+        void AdvanceMoon(double t)
+        {
+            if (moonReveal == null || paused || phase == Phase.Ending || phase == Phase.Done) return;
+            if (t < MoonReveal.Start - .7 && !moonVideoEnded) return;
+            if (config.StaticBackground && !moonStillTried)
+            {
+                moonStillTried = true;
+                var image = LoadStill();
+                if (image != null)
+                {
+                    moonStill = new Image { Source = image, Stretch = Stretch.UniformToFill };
+                    Panel.SetZIndex(moonStill, 1);
+                    grid.Children.Add(moonStill);
+                }
+            }
+            if (moonStill == null && config.LoopBackground && !moonPlaying)
+            {
+                EnsureLoops();
+                moonPlaying = true;
+                activeLoop = loopA;
+                loopA.Play();
+            }
+            if (!moonReveal.Started)
+            {
+                if (t < MoonReveal.Start && !moonVideoEnded) return;
+                if (!moonReveal.Ready)
+                {
+                    if (!moonVideoEnded && moonReveal.Error == null) return;
+                    L("[moon-alpha-failed] " + (moonReveal.Error ?? "加载超时"));
+                    ClearMoon();
+                    IntroEnded();
+                    return;
+                }
+                moonReveal.Render();
+                intro.Opacity = 0;
+                Reveal(false);
+                L("[moon-alpha-start] 逐像素斜光揭幕");
+            }
+            else moonReveal.Render();
+            if (Dev.MoonShot != null && moonReveal.CaptureNow)
+            {
+                string path = Dev.MoonShot;
+                Dev.MoonShot = null;
+                try { Snapshot(path); }
+                catch (Exception ex) { Log.W("斜光截图失败：" + ex.Message); }
+            }
+            if (moonVideoEnded && moonReveal.Complete) IntroEnded();
+        }
+
+        void ClearMoon()
+        {
+            if (moonReveal != null) { moonReveal.Dispose(); moonReveal = null; }
+            if (moonStill != null) { grid.Children.Remove(moonStill); moonStill = null; }
+            moonPlaying = false;
+        }
+
         void IntroEnded()
         {
             if (introGone || phase == Phase.Done || phase == Phase.Ending) return;
+            if (moonReveal != null)
+            {
+                moonVideoEnded = true;
+                if (!moonReveal.Complete) return;
+                if (moonReveal.SawBlade && moonReveal.Error == null && PerPixel && grid.Opacity == alpha && intro.Opacity == 0)
+                    L("[moon-alpha-blade] 剑光与背景分层");
+                L("[moon-alpha-end] 斜光已完全透明");
+                ClearMoon();
+                if (!KeepsBackground(config)) { Teardown(); return; }
+            }
             introGone = true;
             // 静态背景：不接循环段，最后一帧原样停住，静态图盖上去（和开屏最后一帧是同一张画面，看不出切换）
             BitmapSource img = config.StaticBackground ? LoadStill() : null;
@@ -2361,20 +2442,12 @@ namespace AIBootAnimations
             if (!introGone && intro != null)
             {
                 double t = intro.Position.TotalSeconds;
-                // 月下舞剑的 H.264 没有透明轨，按 60fps 原片第 361–390 帧的斜光位置揭幕。
-                if (moon && introPrimed && t >= 361.0 / 60)
-                {
-                    double progress = Math.Min(1, (t * 60 - 361) / 29);
-                    double edge = -.125 + 1.25 * (progress < .5 ? 4 * Math.Pow(progress, 3) : 1 - Math.Pow(2 - 2 * progress, 3) / 2);
-                    var start = new System.Windows.Point(edge - .035, .5);
-                    intro.OpacityMask = new LinearGradientBrush(Colors.Transparent, Colors.Black, start,
-                        new System.Windows.Point(start.X + .047, start.Y - .0074));
-                }
                 // 开屏放稳了再建循环播放器；开着静态背景（图能用）就不建，开屏放完直接定格
                 if (loopA == null && introPrimed && t >= LoopCreateAfterSec && config.LoopBackground && (phase == Phase.Intro || phase == Phase.Revealed)
                     && !isStatic && !(config.StaticBackground && StillUsable())) EnsureLoops();
-                if (introPrimed && phase == Phase.Intro && t >= introFadeStart) Reveal(false); // 正式起播前不透出（fadeStartSeconds 设成 0 也不会卡在预热）
-                if (introPrimed) UpdateSubtitle(t);
+                if (introPrimed && moonReveal != null) AdvanceMoon(t);
+                else if (introPrimed && phase == Phase.Intro && t >= introFadeStart) Reveal(false); // 正式起播前不透出（fadeStartSeconds 设成 0 也不会卡在预热）
+                if (introPrimed && !introGone) UpdateSubtitle(t);
             }
             if (waitFrame)
             {
@@ -2640,6 +2713,13 @@ namespace AIBootAnimations
             clickThrough = true; EnsureOverlayStyle(true);
             grid.Background = Brushes.Transparent;
             bool swordEase = sword && !quick;   // 拔剑版跟着剑光淡出：先慢后快，不是匀速
+            if (!quick && moonReveal != null && moonReveal.Started)
+            {
+                alphaDur = -1;
+                SetAlpha(KeepsBackground(config) ? config.ResidualAlpha : 0);
+                UpdateEffect();
+                return;
+            }
             if (!KeepsBackground(config))
             {
                 L("进入循环帧，循环背景已关，淡出");
@@ -2656,6 +2736,7 @@ namespace AIBootAnimations
         public void SkipIntro()
         {
             if (phase != Phase.Intro) return;
+            ClearMoon();
             L("点了跳过开屏");
             if (!KeepsBackground(config)) { Finish(true); return; }
             introPrimed = true; // 还在等第一帧时点了跳过：不再起播
@@ -2745,6 +2826,7 @@ namespace AIBootAnimations
         {
             if (phase == Phase.Ending || phase == Phase.Done) return;
             phase = Phase.Ending;
+            ClearMoon();
             waitFrame = false;
             clickThrough = true; EnsureOverlayStyle(true);
             double d = duration > 0 ? duration : fast ? 0.4 : 1.2;
@@ -2759,6 +2841,7 @@ namespace AIBootAnimations
         {
             if (phase == Phase.Done) return;
             phase = Phase.Done;
+            ClearMoon();
             if (tick != null) tick.Stop();
             foreach (var hk in hooks) { try { Native.UnhookWinEvent(hk); } catch { } }
             hooks.Clear();
@@ -2867,6 +2950,7 @@ namespace AIBootAnimations
             bool autoDefer = !introGone || (retiring != null && !(paused && styleRetire)) || swapFrom != null || handoffPending;
             bool want = autoHidden || (userPaused && !handoffPending) || (active != 0 && !autoDefer);
             if (want == paused) return;
+            if (moonReveal != null) moonReveal.Pause(want);
             if (want)
             {
                 if (swapFrom != null && swapFrom != intro) FinishSwap();   // 正在接缝：先接完（开屏还盖着等循环出帧时留它盖着，继续后再撤）
@@ -2883,7 +2967,7 @@ namespace AIBootAnimations
                 if (loopB == null && loopA != null) ProcessPendingRebuild(clock.ElapsedMilliseconds);
                 PrimeStandby(); // 尚未到期或重建退避时仍需为下一次交接预热。
                 if (!introGone && intro != null) intro.Play();   // 开屏尾巴被暂停在半路：接着放完
-                else if (activeLoop != null) activeLoop.Play();
+                if ((introGone || intro == null || moonPlaying) && activeLoop != null) activeLoop.Play();
                 lastMoveMs = clock.ElapsedMilliseconds; lastPos = -1; // 卡住检测从现在重新算
             }
             bool manual = byUser || (want && userPaused);
@@ -3905,6 +3989,7 @@ namespace AIBootAnimations
             string mode = Arg("--play") ?? "intro";
             double exitAfter = double.Parse(Arg("--exit-after") ?? "30", CultureInfo.InvariantCulture);
             string shotDir = Arg("--shot-dir");
+            Dev.MoonShot = Arg("--moon-shot");
             string shots = Arg("--shot-at");
             string skip = Arg("--test-skip");
             // --anim sword：这次测试用拔剑那套（只改内存里的设置）；--switch-loop-at 秒数：到点换循环样式（测叠化），可以逗号隔开换几次
