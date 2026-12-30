@@ -2184,7 +2184,9 @@ namespace AIBootAnimations
             if (loopA == null) { L("[loop-switch-intro] 循环样式换成 " + loopFile + "（循环播放器还没建，建的时候直接用）"); return; }
             if (isStatic) { loopStale = true; L("静态背景盖着，循环样式记成 " + loopFile + "，关掉静态背景后生效"); return; }
             DropCandidate();
-            if (!introGone)
+            // 月下舞剑已经露出动态背景时，MediaEnded 可能晚到几秒。
+            // 此时底层已经可见，换款必须保留旧循环并叠化，不能直接销毁。
+            if (!introGone && !(moonPlaying && moonReveal != null && moonReveal.Started))
             {
                 // 开屏还盖在上面，循环播放器看不见：直接换成新样式的
                 swapFrom = null; swapTo = null; handFrom = null; handTo = null;
