@@ -15,5 +15,5 @@ if command -v ffmpeg >/dev/null; then
     ffmpeg -nostdin -v error -display_rotation:v:0 90 -i "$tmp/portrait.mp4" -c copy "$tmp/rotated.mp4"
 fi
 mkdir -p "$tmp/antigravity"
-cp ../antigravity/assets/{intro_moon.mov,intro.mp4,loop.mp4} "$tmp/antigravity/"
+cp ../antigravity/assets/{intro_moon.mov,loop_moon.mp4,intro.mp4,loop.mp4} "$tmp/antigravity/"
 "$tmp/check" "$tmp" "$PWD/../codex/assets/intro_sword.mp4" "$PWD/../claude/assets/loop.mp4"

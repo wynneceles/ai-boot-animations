@@ -26,7 +26,7 @@ for k d in ${(kv)SRC}; do
   mkdir -p "$APP/Contents/Resources/$k"
   cp "$d/assets/intro.mp4" "$d/assets/loop.mp4" "$APP/Contents/Resources/$k/"
 done
-cp ../antigravity/assets/intro_moon.mov "$APP/Contents/Resources/antigravity/"
+cp ../antigravity/assets/{intro_moon.mov,loop_moon.mp4} "$APP/Contents/Resources/antigravity/"
 # GPT 的番外「龙娘拔剑」：菜单里可切换
 cp ../codex/assets/intro_sword.mp4 ../codex/assets/loop_sword.mp4 "$APP/Contents/Resources/gpt/"
 cat > "$APP/Contents/Info.plist" <<PLIST

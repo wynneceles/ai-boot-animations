@@ -187,6 +187,26 @@ check(Config.load(agy.p).animation == "moon" && agy.config.loopAnimation != "moo
 agy.buildSubmenu()
 agy.refreshMenu()
 check(agy.introItem?.title == "播放开屏动画：月下舞剑", "built-in moon active label")
+for c in [agy, delegate.controllers.first(where: { $0.p.key == "gemini" })!] {
+    c.buildSubmenu()
+    let originalIntro = c.introURL
+    check(c.options(loop:true).filter { $0.title == "月下舞剑" }.map(\.key) == ["moon-loop"], "one moon background")
+    check(c.options(loop:false).filter { $0.title == "月下舞剑" }.map(\.key) == ["moon"], "one moon intro")
+    c.chooseAnimation("moon-loop",loop:true)
+    check(c.loopURL.lastPathComponent == "loop_moon.mp4" && c.introURL == originalIntro, "moon background only")
+    check(c.loopItem?.title == "保留循环背景：月下舞剑", "moon background menu label")
+    check(Config.load(c.p).loopAnimation == "moon-loop", "moon background persists")
+    c.chooseAnimation("moon", loop:true)
+    c.chooseAnimation("moon-loop", loop:false)
+    check(c.loopURL == c.p.moonLoop && c.introURL == originalIntro, "reject reversed slots")
+    var corrupt = c.config
+    corrupt.animation = "moon-loop"; corrupt.loopAnimation = "moon"
+    try corrupt.write(c.p.key)
+    let clean = Config.load(c.p)
+    check(clean.animation == "tarot" && clean.loopAnimation == "tarot", "reject reversed keys after reload")
+    c.chooseAnimation("tarot",loop:true)
+    check(c.loopURL.lastPathComponent == "loop.mp4" && c.introURL == originalIntro, "restore twin swords independently")
+}
 let dance = LibraryItem(id:UUID(), title:"月下舞剑", image:false, introApps:["antigravity"],
                         backgroundApps:["antigravity"], alphaMovie:true, introOnly:true)
 try Data([1]).write(to:dance.url)

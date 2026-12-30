@@ -46,6 +46,12 @@ struct Profile {
         return Bundle.main.url(forResource: "intro_moon", withExtension: "mov", subdirectory: assetKey)
     }
 
+    // 同名的开屏和循环分别使用透明舞剑与动态赏月，两者可以独立切换。
+    var moonLoop: URL? {
+        guard assetKey == "antigravity" else { return nil }
+        return Bundle.main.url(forResource: "loop_moon", withExtension: "mp4", subdirectory: assetKey)
+    }
+
     static let all: [Profile] = [
         Profile(key: "claude", menuTitle: "Claude", appName: "Claude", bundleID: "com.anthropic.claudefordesktop",
                 legacyDir: "ClaudeBootAnimation", cornerRadius: 10,
@@ -129,6 +135,7 @@ struct Config: Codable {
     static var decodingDefault = Config()
     /// 这个应用能选哪几套动画（只有 GPT 有拔剑）；别的应用设置里写了 sword 也按默认来
     static var decodingAnimationKeys: Set<String> = ["tarot"]
+    static var decodingLoopKeys: Set<String> = ["tarot"]
     // 老版本的设置文件缺字段时，用默认值补上，不会整个作废
     init(from d: Decoder) throws {
         let c = try d.container(keyedBy: CodingKeys.self)
@@ -154,7 +161,7 @@ struct Config: Codable {
         // 老设置没有这一项：跟开屏选的一样；有这一项但不是合法的字符串（数字、null 之类）：回落默认
         if c.contains(.loopAnimation) {
             loopAnimation = get(.loopAnimation, def.loopAnimation)
-            if loopAnimation == "moon" || !valid.contains(loopAnimation) { loopAnimation = def.loopAnimation }
+            if !Config.decodingLoopKeys.contains(loopAnimation) { loopAnimation = def.loopAnimation }
         } else { loopAnimation = animation == "moon" ? def.loopAnimation : animation }
         swordFadeStartSeconds = get(.swordFadeStartSeconds, def.swordFadeStartSeconds)
         swordFadeDurationSeconds = get(.swordFadeDurationSeconds, def.swordFadeDurationSeconds)
@@ -176,7 +183,9 @@ struct Config: Codable {
     static func load(_ p: Profile) -> Config {
         decodingDefault = p.defaults
         decodingAnimationKeys = Set(p.animations.map { $0.key } + ["tarot"])
+        decodingLoopKeys = decodingAnimationKeys
         if p.moonIntro != nil { decodingAnimationKeys.insert("moon") }
+        if p.moonLoop != nil { decodingLoopKeys.insert("moon-loop") }
         let f = file(p.key)
         if !FileManager.default.fileExists(atPath: f.path), let legacyDir = p.legacyDir {
             let legacy = FileManager.default.homeDirectoryForCurrentUser
@@ -2050,6 +2059,7 @@ final class Controller: NSObject {
     }
     var loopURL: URL {
         if let item = selected(true), !item.image { return item.url }
+        if config.loopAnimation == "moon-loop", let moon = p.moonLoop { return moon }
         return animURL("loop", sword: config.isSwordLoop)
     }
     var playbackConfig: Config {
@@ -2060,14 +2070,15 @@ final class Controller: NSObject {
     var originalTitle: String { p.assetKey == "antigravity" ? "双剑" : "原版" }
     // 旧素材库可能已经有与内置动画同名的视频。
     private func displayTitle(_ item: LibraryItem, loop: Bool) -> String {
-        let duplicate = item.title == originalTitle || (!loop && p.moonIntro != nil && item.title == "月下舞剑")
+        let duplicate = item.title == originalTitle || ((loop ? p.moonLoop : p.moonIntro) != nil && item.title == "月下舞剑")
         return duplicate ? item.title + "（导入）" : item.title
     }
     func options(loop: Bool) -> [(key: String, title: String)] {
         var list = p.animations
         if list.isEmpty { list.append(("tarot", originalTitle)) }
-        let moon = !loop && p.moonIntro != nil
-        if moon { list.append(("moon", "月下舞剑")) }
+        if (loop ? p.moonLoop : p.moonIntro) != nil {
+            list.append((loop ? "moon-loop" : "moon", "月下舞剑"))
+        }
         for item in app?.library.choices(loop: loop) ?? [] {
             let title = displayTitle(item, loop: loop)
             list.append((item.id.uuidString, title))
@@ -2155,6 +2166,7 @@ final class Controller: NSObject {
                 let title = displayTitle(item, loop: loop)
                 return String(title.prefix(18)) + (title.count > 18 ? "…" : "")
             }
+            if loop && config.loopAnimation == "moon-loop" && p.moonLoop != nil { return "月下舞剑" }
             if !loop && config.animation == "moon" && p.moonIntro != nil { return "月下舞剑" }
             guard let a = p.animations.first(where: { $0.key == activeKey(loop: loop) }) else { return originalTitle }
             return String(a.title.dropFirst(2))

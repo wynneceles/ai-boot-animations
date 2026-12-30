@@ -8,7 +8,7 @@ Combines all animation menu bar controls under a single ✨ icon, covering Claud
 - **Two-level menu**: the first level lets you choose an app (lists only the apps installed on this Mac, with ● next to running apps); the second level has the full standalone menu: Play intro animation (「播放开屏动画」), Keep loop background (「保留循环背景」), Freeze background on the last intro frame (「背景停在开屏最后一帧」), Background opacity (「背景不透明度」), Intro volume (「开屏音量」), Play intro once (「播放一次开屏动画」), Enable / Turn off loop background (「开启 / 关掉循环背景」), and Pause loop background (「暂停循环背景」). Each app's settings are independent.
 - **Settings window**: select the app at the top, then adjust that app's settings below. You can also open it by searching for `AIBootAnimations` in Spotlight.
 
-Antigravity and Gemini share built-in videos but save settings separately. In either intro menu, choose 双剑 (Twin Swords) or 月下舞剑 (Moonlit Sword Dance). The latter includes captions and reveals your selected background as the light sweeps across the screen.
+Antigravity and Gemini share built-in videos but save settings separately. Choose 双剑 (Twin Swords) or 月下舞剑 (Moonlit Sword Dance) independently for the intro and background. 月下舞剑 plays a captioned sword dance as the intro and a moon-gazing scene as the looping background.
 
 ## Custom imports
 
