@@ -5,8 +5,8 @@
 $ErrorActionPreference = 'Stop'
 $ProgressPreference = 'SilentlyContinue'
 [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
-# Shares the repo with the Claude version (which owns releases/latest), so pin the Gemini tag here. Bump together with antigravity/web-install.sh.
-$tag = 'gemini-v1.4.0'
+# Shares the repo with the Claude version (which owns releases/latest), so pin the Gemini tag here. Windows-only patches can ship without changing the Mac installer.
+$tag = 'gemini-v1.4.1'
 $url = "https://github.com/wynneceles/ai-boot-animations/releases/download/$tag/AntigravityBootAnimation-Windows.zip"
 if ($env:AGBA_ZIP_URL) { $url = $env:AGBA_ZIP_URL }
 function Test-Writable([string]$p) {

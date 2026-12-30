@@ -28,7 +28,7 @@ Antigravity 的开屏和循环可以分别选「双剑」或「月下舞剑」�
 [Net.ServicePointManager]::SecurityProtocol='Tls12'; irm https://cdn.jsdelivr.net/gh/wynneceles/ai-boot-animations@main/windows-all-in-one/web-install.ps1 | iex
 ```
 
-它会下载 Release 里的 `AIBootAnimations-Windows.zip`（约 253MB，四个应用的视频和开屏最后一帧都在包里，不再另外下载），装到剩余空间最大的非系统盘，例如 `D:\AIBootAnimations\AIBootAnimations`，没有别的盘才放 C 盘；想自己选位置就先运行 `$env:GBA_DIR = 'E:\Apps'`。程序就在这个文件夹里运行，装好后别删。再运行一次这行就是更新。
+它会下载 Release 里的 `AIBootAnimations-Windows.zip`（约 309 MiB，四个应用的视频和开屏最后一帧都在包里，不再另外下载），装到剩余空间最大的非系统盘，例如 `D:\AIBootAnimations\AIBootAnimations`，没有别的盘才放 C 盘；想自己选位置就先运行 `$env:GBA_DIR = 'E:\Apps'`。程序就在这个文件夹里运行，装好后别删。再运行一次这行就是更新。
 
 从仓库源码装：在这个文件夹里打开 PowerShell，运行：
 
@@ -36,7 +36,7 @@ Antigravity 的开屏和循环可以分别选「双剑」或「月下舞剑」�
 powershell -ExecutionPolicy Bypass -File install.ps1
 ```
 
-- **素材**：仓库里不重复放动画视频。从源码装、缺素材时，`install.ps1` 会从本仓库的 Releases（`v1.2.6` / `gpt-v1.2.5` / `gemini-v1.4.0` / `deepseek-v1.0.1`）取对应的 Windows 包，原样取出 `intro.mp4`、`loop.mp4`、`loop-x2.mp4`。`-OnlyAssets` 参数只下载素材。
+- **素材**：仓库里不重复放动画视频。从源码装、缺素材时，`install.ps1` 会从本仓库的 Releases（`v1.2.6` / `gpt-v1.2.5` / `gemini-v1.4.1` / `deepseek-v1.0.1`）取对应的 Windows 包，原样取出 `intro.mp4`、`loop.mp4`、`loop-x2.mp4`。`-OnlyAssets` 参数只下载素材。
 - **已装原版**：安装时会迁移原版设置，并可用原版自带的 `uninstall.ps1` 卸掉已装的单独版，免得同一个窗口上叠两层动画。
 - **编译**：只用 Windows 自带的 .NET Framework 编译器和 `d3dcompiler_47.dll`，不需要安装任何 SDK。单独运行 `build.ps1` 时，四份素材齐全即可离线编译。如缺开屏或循环视频，构建脚本会复用 `install.ps1 -OnlyAssets` 获取素材。
 - **安装位置**：程序就在安装文件夹里运行，并设为开机自启。

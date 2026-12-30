@@ -22,7 +22,7 @@ if (-not (Test-Path $run)) { New-Item -Path $run -Force | Out-Null }   # 有的�
 $releases = [ordered]@{
   claude      = @{ tag = 'v1.2.6';        zip = 'ClaudeBootAnimation-Windows.zip';      still = $false }
   gpt         = @{ tag = 'gpt-v1.2.5';    zip = 'GPTBootAnimation-Windows.zip';         still = $false }
-  antigravity = @{ tag = 'gemini-v1.4.0'; zip = 'AntigravityBootAnimation-Windows.zip'; still = $true }
+  antigravity = @{ tag = 'gemini-v1.4.1'; zip = 'AntigravityBootAnimation-Windows.zip'; still = $true }
   deepseek    = @{ tag = 'deepseek-v1.0.1'; zip = 'DeepSeekBootAnimation-Windows.zip';  still = $false }
 }
 $media = @('intro.mp4', 'loop.mp4', 'loop-x2.mp4')
