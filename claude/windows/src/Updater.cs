@@ -183,7 +183,6 @@ namespace BootAnimationUpdate
                 if (!t.StartsWith("- ", StringComparison.Ordinal) && !t.StartsWith("* ", StringComparison.Ordinal)) continue;
                 string x = t.Substring(2).Replace("**", "").Replace("`", "");
                 x = Regex.Replace(x, @"[（(]PR #[0-9]+[，,] *作者 *@[^）)]+[）)]\s*$", "").Trim();
-                if (x.Length > 300) x = x.Substring(0, 300) + "…";   // 网上来的内容，单条太长就截断
                 if (x.Length > 0) note.Lines.Add(x);
             }
             note.Relevant = win >= 0 || headers.Count == 0 || note.Lines.Count > 0;
@@ -1573,12 +1572,10 @@ namespace BootAnimationUpdate
             if (notes.Count > 0)
             {
                 sb.Append("\n\n本次更新包括：");
-                int shown = 0;
                 foreach (var n in notes)
                 {
-                    if (shown >= 15) { sb.Append("\n……"); break; }
                     if (!(notes.Count == 1 && UpdateCore.Compare(n.Version, r.Version) == 0)) sb.Append("\n" + n.Display);
-                    foreach (var l in n.Lines) { if (shown >= 15) break; sb.Append("\n· " + l); shown++; }
+                    foreach (var l in n.Lines) sb.Append("\n· " + l);
                 }
             }
 
