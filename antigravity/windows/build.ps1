@@ -1,6 +1,6 @@
 ﻿# 用 Windows 自带的 .NET Framework 编译器把 src\AntigravityBootAnimation.cs 编成 exe，不需要装任何 SDK
 # 用法：powershell -ExecutionPolicy Bypass -File build.ps1 [-Out 输出目录]
-param([string]$Out = "$PSScriptRoot\build")
+param([string]$Out = "$PSScriptRoot\build", [switch]$UpdateCI)
 $ErrorActionPreference = 'Stop'
 $fw = "$env:WINDIR\Microsoft.NET\Framework64\v4.0.30319"
 if (-not (Test-Path "$fw\csc.exe")) { $fw = "$env:WINDIR\Microsoft.NET\Framework\v4.0.30319" }
@@ -22,12 +22,14 @@ if ($LASTEXITCODE -ne 0) { throw "图标生成器编译失败" }
 if ($LASTEXITCODE -ne 0) { throw "图标生成失败" }
 $refs = @("$wpf\PresentationFramework.dll", "$wpf\PresentationCore.dll", "$wpf\WindowsBase.dll",
           "$fw\System.Xaml.dll", "$fw\System.Windows.Forms.dll", "$fw\System.Drawing.dll",
-          "$fw\System.Web.Extensions.dll", "$fw\System.Core.dll", "$fw\System.Management.dll") | ForEach-Object { "/r:$_" }
-$cscArgs = @('/nologo', '/target:winexe', '/optimize+', '/codepage:65001', '/platform:anycpu', "/win32icon:$icoPath", "/out:$Out\AntigravityBootAnimation.exe") + $refs + @("$PSScriptRoot\src\AntigravityBootAnimation.cs")
+          "$fw\System.Web.Extensions.dll", "$fw\System.Core.dll", "$fw\System.Management.dll",
+          "$fw\System.IO.Compression.dll", "$fw\System.IO.Compression.FileSystem.dll") | ForEach-Object { "/r:$_" }
+$cscArgs = @('/nologo', '/target:winexe', '/optimize+', '/codepage:65001', '/platform:anycpu', "/win32icon:$icoPath", "/out:$Out\AntigravityBootAnimation.exe") + $refs + @("$PSScriptRoot\src\AntigravityBootAnimation.cs", "$PSScriptRoot\src\Updater.cs")
+if ($UpdateCI) { $cscArgs += '/define:UPDATE_CI' }
 $cscArgs += @("$PSScriptRoot\src\MoonReveal.cs", "/resource:$PSScriptRoot\src\MoonReveal.gz,MoonReveal.gz")
 & $csc @cscArgs
 if ($LASTEXITCODE -ne 0) { throw "编译失败" }
 New-Item -ItemType Directory -Force -Path "$Out\assets" | Out-Null
-Copy-Item "$PSScriptRoot\assets\*" "$Out\assets\" -Force
-Copy-Item "$PSScriptRoot\uninstall.ps1" "$Out\" -Force
+Get-ChildItem -LiteralPath "$PSScriptRoot\assets" -Force | ForEach-Object { Copy-Item -LiteralPath $_.FullName -Destination "$Out\assets" -Recurse -Force }
+Copy-Item -LiteralPath "$PSScriptRoot\uninstall.ps1" "$Out\" -Force
 Write-Host "编译完成：$Out\AntigravityBootAnimation.exe"
