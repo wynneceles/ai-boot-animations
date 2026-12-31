@@ -2192,7 +2192,11 @@ namespace AntigravityBootAnimation
             row2.Children.Add(Btn("打开设置文件…", delegate { app.OpenConfig(); }));
             row2.Children.Add(Btn("卸载…", delegate { app.Uninstall(); }));
             sp.Children.Add(row2);
-            Content = sp;
+            var updateButton = new Button { HorizontalAlignment = HorizontalAlignment.Left, Padding = new Thickness(10,4,10,4) };
+            app.AttachUpdateButton(updateButton);
+            sp.Children.Add(updateButton);
+            MaxHeight = SystemParameters.WorkArea.Height - 16;
+            Content = new ScrollViewer { Content = sp, VerticalScrollBarVisibility = ScrollBarVisibility.Auto };
             Refresh();
         }
 
@@ -2253,6 +2257,11 @@ namespace AntigravityBootAnimation
         WF.TrackBar alphaBar, volBar;
         SettingsWindow settings;
         BootAnimationUpdate.UpdateController updater;
+        public void AttachUpdateButton(Button button)
+        {
+            if (updater != null) updater.Attach(button);
+            else button.Content = "v" + AppInfo.Version + "   ·   检查更新";
+        }
         readonly HashSet<uint> seenPids = new HashSet<uint>();
         DispatcherTimer watch;
         readonly string[] args;
@@ -2310,6 +2319,20 @@ namespace AntigravityBootAnimation
             // 开机时 Antigravity 已经开着：不补播
             var t0 = Finder.Find();
             if (t0.Valid && !testMode) seenPids.Add(t0.Pid);
+            string resumeTarget = Arg("--resume-target");
+            if (!testMode && Has("--resume-loop") && resumeTarget != null)
+            {
+                string[] parts = resumeTarget.Split(':');
+                long handle; uint want, actual;
+                t0 = new Target();
+                if (parts.Length == 2 && uint.TryParse(parts[0], out want) && long.TryParse(parts[1], out handle)
+                    && (IntPtr.Size == 8 || (handle >= int.MinValue && handle <= int.MaxValue)))
+                {
+                    var h = new IntPtr(handle);
+                    if (Native.IsWindow(h) && Native.GetWindowThreadProcessId(h, out actual) != 0 && actual == want)
+                    { t0 = new Target { Hwnd = h, Pid = want }; seenPids.Add(want); }
+                }
+            }
             if (t0.Valid && !testMode && Has("--resume-loop")) { Start(t0, false); if (show != null && Has("--paused")) show.StartPaused = true; } // 切换显卡重启前正在放：接着放循环背景
 
             watch = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(400) };
@@ -2402,6 +2425,7 @@ namespace AntigravityBootAnimation
 
         public void Uninstall()
         {
+            if (updater != null && updater.BlockChange()) return;
             var r = MessageBox.Show("会删除这个小程序、开机自启、设置和日志。Antigravity 本身没有被改过，卸载后就是原装的样子。",
                 "卸载 Gemini 开机动画？", MessageBoxButton.OKCancel, MessageBoxImage.Question);
             if (r != MessageBoxResult.OK) return;
@@ -2419,6 +2443,7 @@ namespace AntigravityBootAnimation
         /// 换渲染显卡：显卡是程序启动时定下的，所以写好设置后重启小程序。正在放的循环背景重启后接着放
         public void SetGpu(int pref)
         {
+            if (updater != null && updater.BlockChange()) return;
             if (pref == GpuPref.Current()) return;
             var r = MessageBox.Show("改成「" + GpuPref.Name(pref) + "」需要重启这个小程序（一两秒），正在放的循环背景会接着放。\n\n"
                 + "哪个更省电、更流畅因电脑而异：换完可以在任务管理器里看看 CPU 占用，不合适再换回来。",
@@ -2439,6 +2464,7 @@ namespace AntigravityBootAnimation
 
         void Quit()
         {
+            if (updater != null && updater.BlockChange()) return;
             if (updater != null) updater.Dispose();
             if (tray != null) { tray.Visible = false; tray.Dispose(); }
             Shutdown();
@@ -2538,14 +2564,15 @@ namespace AntigravityBootAnimation
             };
             var u = new BootAnimationUpdate.UpdateController(o, tray,
                 delegate { return Config.AutoCheckUpdates; },
-                delegate (bool v) { Update(delegate (Config c) { c.AutoCheckUpdates = v; }, null); },
+                delegate (bool v) { Config.AutoCheckUpdates = v; Config.Save(); },
                 // 更新完重启：循环背景正在显示（或开屏正在放、而且设了保留循环背景）就接回来，手动暂停的仍是暂停
                 delegate
                 {
-                    if (show == null || !show.Playing || (show.InIntro && !Config.LoopBackground)) return "";
-                    return "--resume-loop" + (show.Paused ? " --paused" : "");
+                    if (show == null || !show.Playing || (show.InIntro && !Show.KeepsBackground(Config))) return "";
+                    return "--resume-loop --resume-target " + show.Target.Pid + ":" + show.Target.Hwnd.ToInt64() + (show.Paused ? " --paused" : "");
                 },
                 delegate { if (show != null) show.Teardown(); Quit(); });
+            u.ShowSettings = OpenSettings;
 #if UPDATE_CI
             u.FeedFile = Arg("--update-feed");
             u.AutoYes = Has("--update-yes");

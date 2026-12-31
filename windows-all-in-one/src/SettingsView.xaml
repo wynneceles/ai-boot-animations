@@ -431,6 +431,7 @@
 
       <!-- 右下角「设定」：点开才有 关掉全部动画 / 打开设置文件夹 / 卸载 -->
       <Grid Grid.Row="1" Grid.ColumnSpan="3" Margin="0,16,0,0">
+        <Button x:Name="UpdateButton" HorizontalAlignment="Left" ToolTip="查看版本并检查更新"/>
         <Button x:Name="MoreButton" HorizontalAlignment="Right">
           <StackPanel Orientation="Horizontal">
             <TextBlock Text="&#xE713;" FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" FontSize="14" Foreground="#4B5563" VerticalAlignment="Center"/>

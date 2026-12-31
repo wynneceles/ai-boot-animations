@@ -139,11 +139,50 @@ try {
     if ((Ver $exe) -ne $v0 -or ((Get-ItemProperty $runKey -Name $App).$App -ne $reg0)) { Fail 'changed install before consent' }
     if ($repeat -and (@(LogLines | Select-Object -Skip $from) -match '已发出托盘提醒')) { Fail 'repeated notification' }
   }
+  if ($st.pendingVersion -ne '99.0.0') { Fail 'pending version missing' }
+  Stop-App
+  $from = @(LogLines).Count
+  Start-Process $exe -ArgumentList "--update-feed `"$feed`"" | Out-Null
+  if (-not (Wait-Log $from '恢复待更新入口 99.0.0' 25)) { Fail 'pending menu lost on restart' }
+  Stop-App
+  # 未带引号的启动命令必须在下载之前拒绝。
+  try {
+    Set-ItemProperty -Path $runKey -Name $App -Value $exe
+    $from = Run-Update $feed
+    if (-not (Wait-Log $from '路径或引号' 30)) { Fail 'mismatched Run not rejected' }
+  } finally {
+    Stop-App
+    Set-ItemProperty -Path $runKey -Name $App -Value $reg0
+  }
+  Write-Host 'OK: restored pending version, unquoted Run rejected before download'
   Write-Host 'OK: auto check, notification once, no install before consent'
 } finally {
   Stop-App
   if ($null -ne $savedState) { [IO.File]::WriteAllBytes($state, [byte[]]$savedState) }
   elseif (Test-Path $state) { Remove-Item -LiteralPath $state }
+}
+# 显示真正的 WPF 窗口，走稍后、再次打开、确认并取消。这里不用 --update-yes。
+$longBody = "**Windows**`n" + (("- " + ('Long release notes ' * 12) + "`n") * 15)
+$env:AIBA_CI_SHOTS = Join-Path (Get-Location).Path 'out'
+New-Item -ItemType Directory -Force -Path $env:AIBA_CI_SHOTS | Out-Null
+$longFeed = Write-Feed '99.0.1' $zip $longBody $null
+try {
+  foreach ($action in @('later','cancel')) {
+    $env:AIBA_CI_DIALOG = $action
+    $from = @(LogLines).Count
+    Start-Process $exe -ArgumentList "--update-feed `"$longFeed`"" | Out-Null
+    $outcome = if ($action -eq 'later') { '用户选择以后再说' } else { '用户已取消更新' }
+    if (-not (Wait-Log $from $outcome 55)) { Fail "dialog action failed: $action" }
+    if (-not (Wait-Log $from '确认窗口可见 True' 5)) { Fail 'buttons or scrolling missing' }
+    if ((Ver $exe) -ne $v0 -or ((Get-ItemProperty $runKey -Name $App).$App -ne $reg0)) { Fail 'cancel changed current install' }
+    if (@(Get-ChildItem (Split-Path $dest -Parent) -Force -Directory | Where-Object { $_.Name -like ".$App-update-*" }).Count) { Fail 'cancel left temporary directory' }
+    Stop-App
+  }
+  Write-Host 'OK: scrollable confirmation, defer, progress cancel, install intact'
+} finally {
+  Remove-Item Env:AIBA_CI_SHOTS -ErrorAction SilentlyContinue
+  Remove-Item Env:AIBA_CI_DIALOG -ErrorAction SilentlyContinue
+  Stop-App
 }
 # 改一项设置，更新后要还在
 $cfgText = [IO.File]::ReadAllText($cfg)
@@ -222,6 +261,9 @@ function Check-Rollback([int]$from) {
   if ((Get-FileHash -LiteralPath $exe).Hash -ne $oldHash) { Fail 'previous executable not restored' }
   if ((Get-ItemProperty $runKey -Name $App).$App -ne $reg0) { Fail 'Run not restored' }
   if ([IO.File]::ReadAllText($locked) -ne 'keep') { Fail 'lost user file' }
+  foreach ($w in @(Get-ChildItem (Split-Path $dest -Parent) -Force -Directory | Where-Object { $_.Name -like ".$App-update-*" })) {
+    if ((Test-Path (Join-Path $w.FullName 'unconfirmed')) -or (Test-Path (Join-Path $w.FullName 'stage'))) { Fail 'verified candidate left after rollback' }
+  }
   if (LogLines | Select-Object -Skip $from | Where-Object { $_.Contains('已更新到 99.4.0') }) { Fail 'false success' }
 }
 $from = Run-Update $feed5

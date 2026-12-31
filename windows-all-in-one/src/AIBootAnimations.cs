@@ -527,7 +527,10 @@ namespace AIBootAnimations
                 else migrated = s.MigrateFromPerAppFiles();
             }
             catch (Exception e) { Log.W("设置文件读不了，用默认值：" + e.Message); }
-            if (s.Save() && migrated) s.DeletePerAppFiles(); // 合并成功后再删旧文件
+            if (migrated || !File.Exists(FilePath))
+            {
+                if (s.Save() && migrated) s.DeletePerAppFiles(); // 合并成功后再删旧文件
+            }
             return s;
         }
 
@@ -3118,6 +3121,7 @@ namespace AIBootAnimations
                 View = (FrameworkElement)XamlReader.Load(st);
             Content = View;
             Wire();
+            app.AttachUpdateButton(Find<Button>("UpdateButton"));
             SourceInitialized += delegate { Native.RoundCorners(new WindowInteropHelper(this).Handle); };
             Loaded += delegate
             {
@@ -3377,6 +3381,11 @@ namespace AIBootAnimations
         WF.NotifyIcon tray;
         WF.ContextMenuStrip trayMenu;
         BootAnimationUpdate.UpdateController updater;
+        public void AttachUpdateButton(Button button)
+        {
+            if (updater != null) updater.Attach(button);
+            else button.Content = "v" + AppInfo.Version + "   ·   检查更新";
+        }
         SettingsWindow win;
         DispatcherTimer watch;
         readonly string[] args;
@@ -3487,10 +3496,9 @@ namespace AIBootAnimations
                     uint wantPid, gotPid; long hv;
                     if (parts.Length != 3 || !uint.TryParse(parts[1], out wantPid) || !long.TryParse(parts[2], out hv)) continue;
                     var h = new IntPtr(hv);
-                    // 按原窗口句柄找：窗口还在、还是原来那个进程的、看得见，才接着放
-                    bool same = Native.IsWindow(h) && Native.GetWindowThreadProcessId(h, out gotPid) != 0 && gotPid == wantPid
-                        && Native.IsWindowVisible(h) && !Native.IsIconic(h) && !Native.Cloaked(h);
-                    if (!same) { Log.W(p.AppName + "：切显卡前的窗口现在找不到或看不见，不接着放"); continue; }
+                    // 按原窗口句柄找：窗口还在、还是原来那个进程的才接着放，最小化时由播放器暂停
+                    bool same = Native.IsWindow(h) && Native.GetWindowThreadProcessId(h, out gotPid) != 0 && gotPid == wantPid;
+                    if (!same) { Log.W(p.AppName + "：重启前的窗口已关闭或进程已变化，不接着放"); continue; }
                     var t0 = new Target { Hwnd = h, Pid = wantPid };
                     p.SeenPids.Add(wantPid);
                     Start(p, t0, false);
@@ -3622,6 +3630,7 @@ namespace AIBootAnimations
             if (w != win || exiting) return;
             if (Settings.CloseAction == "exit")
             {
+                if (updater != null && updater.BlockChange()) { e.Cancel = true; return; }
                 Log.W("关闭启动设置：完全退出");
                 Dispatcher.BeginInvoke(new Action(Quit));
                 return;
@@ -3636,6 +3645,7 @@ namespace AIBootAnimations
 
         public void Uninstall()
         {
+            if (updater != null && updater.BlockChange()) return;
             var r = MessageBox.Show(
                 "会停掉四个开机动画，删除开机自启、设置、导入的素材副本和日志。原始文件会保留。Claude、ChatGPT、Antigravity、DeepSeek Harness 本身都没被改过，卸载后就是原装的样子。\n\n" +
                 "项目文件夹里的程序、源码和动画素材会保留（" + BaseDir.TrimEnd('\\') + "），不需要的话可以手动删掉。",
@@ -3655,6 +3665,7 @@ namespace AIBootAnimations
         /// 换渲染显卡：显卡是程序启动时定下的，所以写好设置后重启小程序。正在放的循环背景重启后接着放（手动暂停的仍是暂停）
         public void SetGpu(int pref)
         {
+            if (updater != null && updater.BlockChange()) return;
             if (pref == GpuPref.Current()) return;
             var r = MessageBox.Show("改成「" + GpuPref.Name(pref) + "」需要重启这个小程序（一两秒），正在放的循环背景会接着放。\n\n"
                 + "哪个更省电、更流畅因电脑而异：换完可以在任务管理器里看看 CPU 占用，不合适再换回来。",
@@ -3682,7 +3693,7 @@ namespace AIBootAnimations
             foreach (var p in Profiles)
                 if (p.Current != null && p.Current.Playing)
                 {
-                    if (forUpdate && p.Current.InIntro && !Settings.ConfigFor(p).LoopBackground) continue;
+                    if (forUpdate && p.Current.InIntro && !Show.KeepsBackground(Settings.ConfigFor(p), p.AssetsDir)) continue;
                     resume.Add(p.Key);
                     if (p.Current.Paused) pausedKeys.Add(p.Key);
                 }
@@ -3704,10 +3715,11 @@ namespace AIBootAnimations
                 StateDir = Settings.Dir, Log = Log.W
             };
             var u = new BootAnimationUpdate.UpdateController(o, tray,
-                delegate { ReloadSettings(); return Settings.AutoCheckUpdates; },
+                delegate { return Settings.AutoCheckUpdates; },
                 delegate (bool v) { ReloadSettings(); Settings.AutoCheckUpdates = v; Settings.Save(); },
                 delegate { return ResumeArgs(true); },
                 delegate { Quit(); });
+            u.ShowSettings = OpenSettings;
 #if UPDATE_CI
             u.FeedFile = Arg("--update-feed");
             u.AutoYes = Has("--update-yes");
@@ -3726,6 +3738,7 @@ namespace AIBootAnimations
 
         public void Quit()
         {
+            if (updater != null && updater.BlockChange()) return;
             if (exiting) return;
             exiting = true;
             if (updater != null) updater.Dispose();
@@ -3969,6 +3982,7 @@ namespace AIBootAnimations
         bool importing;
         void ImportFile()
         {
+            if (updater != null && updater.BlockChange()) return;
             if (importing) return;
             importing = true;
             try { MediaImport.Import(); if (win != null) win.Refresh(); }
@@ -3983,6 +3997,7 @@ namespace AIBootAnimations
 
         void RemoveMedia(MediaClip clip)
         {
+            if (updater != null && updater.BlockChange()) return;
             if (MessageBox.Show("从所有应用删除「" + clip.Title + "」？选用它的位置会恢复内置样式，原文件不受影响。",
                 "删除自定义素材", MessageBoxButton.OKCancel, MessageBoxImage.Warning, MessageBoxResult.Cancel) != MessageBoxResult.OK) return;
             try

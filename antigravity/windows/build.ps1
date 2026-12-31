@@ -11,6 +11,7 @@ New-Item -ItemType Directory -Force -Path $Out | Out-Null
 # icon只在构建时使用，生成到临时目录，不会复制到build文件夹
 $icoDir = Join-Path ([IO.Path]::GetTempPath()) ([guid]::NewGuid().ToString("N"))
 New-Item -ItemType Directory -Path $icoDir | Out-Null
+try {
 $icoProgram = Join-Path $icoDir "MakeIcon.exe"
 $icoPath = Join-Path $icoDir "gemini.ico"
 $icoRefs = @("$fw\System.Drawing.dll") | ForEach-Object { "/r:$_" }
@@ -29,6 +30,9 @@ if ($UpdateCI) { $cscArgs += '/define:UPDATE_CI' }
 $cscArgs += @("$PSScriptRoot\src\MoonReveal.cs", "/resource:$PSScriptRoot\src\MoonReveal.gz,MoonReveal.gz")
 & $csc @cscArgs
 if ($LASTEXITCODE -ne 0) { throw "编译失败" }
+} finally {
+  Remove-Item -LiteralPath $icoDir -Recurse -Force -ErrorAction SilentlyContinue
+}
 New-Item -ItemType Directory -Force -Path "$Out\assets" | Out-Null
 Get-ChildItem -LiteralPath "$PSScriptRoot\assets" -Force | ForEach-Object { Copy-Item -LiteralPath $_.FullName -Destination "$Out\assets" -Recurse -Force }
 Copy-Item -LiteralPath "$PSScriptRoot\uninstall.ps1" "$Out\" -Force

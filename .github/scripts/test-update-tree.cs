@@ -97,6 +97,20 @@ class UpdateTreeTests
             Swap(t); Refuses(t.RetireBackup); Reload(t).Restore(); IsOld(t);
             Check(!File.Exists(Path.Combine(t.Target, "other")), "mixed files");
         });
+        Scenario("clean unchanged failed candidate", t => {
+            Swap(t); t.Restore(); Reload(t).RetireCandidate(); IsOld(t);
+            Check(!Directory.Exists(t.Failed), "failed candidate still present");
+        });
+        Scenario("keep modified failed candidate", t => {
+            Swap(t); t.Restore(); File.WriteAllText(Path.Combine(t.Failed, "user-data"), "keep");
+            Refuses(t.RetireCandidate); IsOld(t);
+            Check(File.Exists(Path.Combine(t.Failed, "user-data")), "unverified candidate lost");
+        });
+        Scenario("discard interrupted stage after restore", t => {
+            t.Prepare(); t.SaveOld(); Refuses(t.RetireCandidate);
+            t.Restore(); t.RetireCandidate(); IsOld(t);
+            Check(!Directory.Exists(t.Stage), "stage left after restore");
+        });
         Scenario("interrupted rollback", t => {
             Swap(t); Directory.Move(t.Target, t.Failed); Reload(t).Restore(); IsOld(t);
         });
