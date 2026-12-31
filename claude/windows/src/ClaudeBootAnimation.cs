@@ -2454,7 +2454,6 @@ namespace ClaudeBootAnimation
                     return "--resume-loop --resume-target " + show.Target.Pid + ":" + show.Target.Hwnd.ToInt64() + (show.Paused ? " --paused" : "");
                 },
                 delegate { if (show != null) show.Teardown(); Quit(); });
-            u.ShowSettings = OpenSettings;
 #if UPDATE_CI
             u.FeedFile = Arg("--update-feed");
             u.AutoYes = Has("--update-yes");

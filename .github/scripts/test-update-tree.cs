@@ -88,6 +88,10 @@ class UpdateTreeTests
             return;
         }
 #endif
+        Scenario("cancellation retains original", t => {
+            try { t.Prepare(new System.Threading.CancellationToken(true)); throw new Exception("ignored cancellation"); }
+            catch (OperationCanceledException) { t.DiscardPreparation(); IsOld(t); }
+        });
         Scenario("before swap", t => { t.Prepare(); Reload(t).Restore(); IsOld(t); });
         Scenario("between moves", t => {
             t.Prepare(); t.SaveOld(); Check(!Directory.Exists(t.Target), "gap");

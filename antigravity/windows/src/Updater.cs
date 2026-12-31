@@ -125,11 +125,21 @@ namespace BootAnimationUpdate
             return hex;
         }
 
-        public static string Sha256Of(string file)
+        public static string Sha256Of(string file, CancellationToken token = default(CancellationToken))
         {
             using (var f = File.OpenRead(file))
             using (var h = SHA256.Create())
-                return string.Concat(h.ComputeHash(f).Select(b => b.ToString("x2")).ToArray());
+            {
+                if (!token.CanBeCanceled) return string.Concat(h.ComputeHash(f).Select(b => b.ToString("x2")).ToArray());
+                var buffer = new byte[65536]; int n;
+                while ((n = f.Read(buffer, 0, buffer.Length)) != 0)
+                {
+                    token.ThrowIfCancellationRequested();
+                    h.TransformBlock(buffer, 0, n, buffer, 0);
+                }
+                h.TransformFinalBlock(buffer, 0, 0);
+                return string.Concat(h.Hash.Select(b => b.ToString("x2")).ToArray());
+            }
         }
 
         static string Str(Dictionary<string, object> d, string k)
@@ -166,7 +176,7 @@ namespace BootAnimationUpdate
             {
                 int end = win + 1 < headers.Count ? headers[win + 1].Key : lines.Count;
                 picked.AddRange(lines.Skip(headers[win].Key + 1).Take(end - headers[win].Key - 1)
-                    .TakeWhile(line => !Regex.IsMatch(line, @"^(?:#{1,6}\s+|\*\*[^*]+\*\*[：:]?$)")));
+                    .TakeWhile(line => !Regex.IsMatch(line, @"^(?:#{1,6}\s+|\*\*)(?:安装|下载|校验|致谢|说明|Checksums|Downloads|Installation)")));
             }
             foreach (var t in picked)
             {
@@ -176,8 +186,7 @@ namespace BootAnimationUpdate
                 if (x.Length > 300) x = x.Substring(0, 300) + "…";   // 网上来的内容，单条太长就截断
                 if (x.Length > 0) note.Lines.Add(x);
             }
-            note.Relevant = win >= 0 || headers.Count == 0 || note.Lines.Count > 0 ||
-                lines.Take(firstHeader).Any(line => line.Length > 0 && !line.StartsWith("#") && !line.StartsWith("**"));
+            note.Relevant = win >= 0 || headers.Count == 0 || note.Lines.Count > 0;
             return note;
         }
 
@@ -290,8 +299,11 @@ namespace BootAnimationUpdate
                         {
                             cancel.ThrowIfCancellationRequested();
                             output.Write(tmp, 0, count);
+                            if (progress != null && output.Position >= input.Length / 2 && output.Position - count < input.Length / 2)
+                                progress(output.Position / (double)input.Length);
                         }
                     }
+                    cancel.ThrowIfCancellationRequested();
                     if (progress != null) progress(1);
                     return;
                 }
@@ -350,7 +362,7 @@ namespace BootAnimationUpdate
         }
 
         /// 解压前逐条检查：不准有绝对路径、盘符、..，解出来的每个文件都必须落在 root 里面
-        public static void SafeExtract(string zip, string root)
+        public static void SafeExtract(string zip, string root, CancellationToken token = default(CancellationToken))
         {
             string rootFull = Path.GetFullPath(root).TrimEnd('\\') + "\\";
             Directory.CreateDirectory(rootFull);
@@ -365,6 +377,7 @@ namespace BootAnimationUpdate
                         throw new UpdateException("压缩包里有越界路径 " + e.FullName);
                     string dest = Path.GetFullPath(Path.Combine(rootFull, name));
                     if (!dest.StartsWith(rootFull, StringComparison.OrdinalIgnoreCase)) throw new UpdateException("压缩包里有越界路径 " + e.FullName);
+                    token.ThrowIfCancellationRequested();
                     if (e.Length < 0 || e.Length > MaxUnpackedBytes - sum) throw new UpdateException("压缩包解开后太大");
                     sum += e.Length;
                     if (sum > MaxUnpackedBytes) throw new UpdateException("压缩包解开后太大");
@@ -381,6 +394,7 @@ namespace BootAnimationUpdate
                         var chunk = new byte[65536]; int n;
                         while ((n = input.Read(chunk, 0, chunk.Length)) > 0)
                         {
+                            token.ThrowIfCancellationRequested();
                             if (n > left) throw new UpdateException("解压数据超出清单，已停止。");
                             output.Write(chunk, 0, n); left -= n;
                         }
@@ -419,7 +433,8 @@ namespace BootAnimationUpdate
             ok(winPara.Relevant && winPara.Lines.Count == 0, "Windows 段是段落也算有改动");
             ok(WindowsNotes("**修复**\n- x", new[] { 1, 0, 0 }).Lines.Count == 1, "别的粗体行不算分段");
             ok(WindowsNotes("**macOS**\n- m\n**Windows 版**\n- w\n### 校验和\n- x", new[] { 1, 0, 0 }).Lines.SequenceEqual(new[] { "w" }), "平台后缀和结束边界");
-            ok(WindowsNotes("通用修复\n**Linux**\n- l", new[] { 1, 0, 0 }).Relevant, "通用段落");
+            ok(!WindowsNotes("简介\n---\n**macOS**\n- m", new[] { 1, 0, 0 }).Relevant, "简介不等于跨平台更新");
+            ok(WindowsNotes("### Windows 10/11\n**修复**\n- w\n**安装说明**\n- skip", new[] { 1, 0, 0 }).Lines.SequenceEqual(new[] { "w" }), "保留修复小标题");
             // 选版本：草稿、预发布、别的前缀、没带 Windows 包的都不算
             string digest = "sha256:" + new string('b', 64);
             Func<string, bool, bool, string, string, Dictionary<string, object>> rel = (tag, draft, pre, asset, body) => new Dictionary<string, object> {
@@ -517,14 +532,14 @@ namespace BootAnimationUpdate
             }
         }
 
-        internal static string Digest(string root)
+        internal static string Digest(string root, CancellationToken token = default(CancellationToken))
         {
             var index = new StringBuilder();
             foreach (string p in Entries(root).OrderBy(x => x, StringComparer.Ordinal))
             {
                 string key = p.Substring(root.Length + 1);
                 index.Append(key.Length).Append(':').Append(key).Append(':')
-                    .Append(Directory.Exists(p) ? "/" : UpdateCore.Sha256Of(p)).Append('\n');
+                    .Append(Directory.Exists(p) ? "/" : UpdateCore.Sha256Of(p, token)).Append('\n');
             }
             using (var hash = SHA256.Create())
                 return Convert.ToBase64String(hash.ComputeHash(Encoding.UTF8.GetBytes(index.ToString())));
@@ -558,7 +573,8 @@ namespace BootAnimationUpdate
             if (!Has("owner")) throw new IOException("更新目录不属于本次操作");
         }
 
-        internal void Prepare()
+        internal void Prepare() { Prepare(CancellationToken.None); }
+        internal void Prepare(CancellationToken token)
         {
             Validate();
             CheckPath(Target);
@@ -566,10 +582,11 @@ namespace BootAnimationUpdate
             foreach (var p in Entries(Stage)) { } // 复制用户文件之前先排除目录联接
             if (!File.Exists(Path.Combine(Stage, App + ".exe")) || !File.Exists(Exe))
                 throw new IOException("更新目录不完整");
-            string before = Digest(Target);
+            string before = Digest(Target, token);
             // 原程序旁的用户文件也要带过去。包内已有的文件以新包为准。
             foreach (string p in Entries(Target))
             {
+                token.ThrowIfCancellationRequested();
                 string dest = Path.Combine(Stage, p.Substring(Target.Length + 1));
                 if (Directory.Exists(p)) Directory.CreateDirectory(dest);
                 else if (!File.Exists(dest)) File.Copy(p, dest);
@@ -581,7 +598,7 @@ namespace BootAnimationUpdate
                 f.Flush(true);
             }
             WriteOnce("old.sha256", before);
-            WriteOnce("new.sha256", Digest(Stage));
+            WriteOnce("new.sha256", Digest(Stage, token));
         }
 
         internal void Verify(string root, string key)
@@ -867,6 +884,13 @@ namespace BootAnimationUpdate
                     }
                     if (t.Has("committed"))
                     {
+#if UPDATE_CI
+                        if (apply && Environment.GetEnvironmentVariable("AIBA_CI_INTERRUPT") == "after-commit")
+                        {
+                            Log(app, "CI after-commit");
+                            return 78;
+                        }
+#endif
                         ChangeRun(t, Command(t), Normal(t));
                         if (!apply) using (StartApp(t, true, false)) { }
                         try { t.RetireBackup(); }
@@ -997,7 +1021,7 @@ namespace BootAnimationUpdate
             {
                 if (pending == null || !getAuto()) return;
                 if (tray.BalloonTipTitle == o.DisplayName + " " + BalloonTitlePrefix + pending) Request();
-                else if (ShowSettings != null) ShowSettings();
+                // 显示过其他消息后，NotifyIcon 不能区分用户点了哪一条，避免误开设置。
             };
         }
 
@@ -1072,7 +1096,6 @@ namespace BootAnimationUpdate
             catch (Exception ex) { Log("安装检查失败：" + ex.Message); return "无法确认安装目录或开机启动项，请检查磁盘权限和目录链接。"; }
         }
 
-        public Action ShowSettings;
         string pending;
         WeakReference settingsButton;
         CancellationTokenSource preparation;
@@ -1131,6 +1154,19 @@ namespace BootAnimationUpdate
                 b.Background = primary ? Color(30, 91, 184) : Dark() ? Color(54,60,70) : Color(237,241,247);
                 b.Foreground = primary || Dark() ? M.Brushes.White : Color(34,44,60);
                 b.BorderThickness = new W.Thickness(0);
+                // 系统按钮模板在悬停时会替换背景。固定前景和背景的配对，保留键盘焦点框。
+                var border = new W.FrameworkElementFactory(typeof(C.Border));
+                border.SetValue(C.Border.CornerRadiusProperty, new W.CornerRadius(5));
+                border.SetValue(C.Border.BackgroundProperty, b.Background);
+                border.SetValue(C.Border.PaddingProperty, b.Padding);
+                var content = new W.FrameworkElementFactory(typeof(C.ContentPresenter));
+                content.SetValue(W.FrameworkElement.HorizontalAlignmentProperty, W.HorizontalAlignment.Center);
+                content.SetValue(W.FrameworkElement.VerticalAlignmentProperty, W.VerticalAlignment.Center);
+                border.AppendChild(content);
+                b.Template = new C.ControlTemplate(typeof(C.Button)) { VisualTree = border };
+                b.MouseEnter += delegate { b.Opacity = 0.87; };
+                b.MouseLeave += delegate { b.Opacity = b.IsEnabled ? 1 : 0.6; };
+                b.IsEnabledChanged += delegate { b.Opacity = b.IsEnabled ? 1 : 0.6; };
             }
             return b;
         }
@@ -1199,6 +1235,7 @@ namespace BootAnimationUpdate
                 w.ContentRendered += delegate {
                     Capture(w, "update-confirm");
                     bool decline = Environment.GetEnvironmentVariable("AIBA_CI_DIALOG") == "later";
+                    if (decline) Environment.SetEnvironmentVariable("AIBA_CI_DIALOG", "cancel");
                     Log("确认窗口可见 " + (later.IsVisible && yes.IsVisible && body.ScrollableHeight > 0));
                     (decline ? later : yes).RaiseEvent(new W.RoutedEventArgs(C.Button.ClickEvent));
                 };
@@ -1328,14 +1365,15 @@ namespace BootAnimationUpdate
         /// 每小时看一次：开着自动检查、而且离上次检查满 24 小时才真的去查。启动 10–60 秒后先看一次（同时装了几个版本时别一起查）
         public void Start(string updatedTo)
         {
-            string cached = S(LoadState(), "pendingVersion");
+            bool reverted = UpdateWorker.WasReverted();
+            string cached = reverted ? null : S(LoadState(), "pendingVersion");
             var version = UpdateCore.ParseVersion(cached);
             if (getAuto() && version != null && UpdateCore.Compare(version, UpdateCore.ParseVersion(o.Version)) > 0 && InstallProblem() == null)
             {
                 pending = UpdateCore.Show(version); Refresh();
                 Log("恢复待更新入口 " + pending);
             }
-            if (UpdateWorker.WasReverted()) AnnounceUpdated(null);
+            if (reverted) AnnounceUpdated(null);
             if (updatedTo != null)
                 ui.BeginInvoke(DispatcherPriority.ApplicationIdle, new Action(delegate
                 {
@@ -1361,11 +1399,18 @@ namespace BootAnimationUpdate
             }
             else
             {
+                var rollback = LoadState();
+                rollback["failedVersion"] = S(rollback, "pendingVersion");
+                rollback.Remove("pendingVersion");
+                SaveState(rollback);
+                pending = null; available = null; Refresh();
                 Log("更新已回退，当前版本 " + o.Version + "（详情见同目录的 update-log.txt）");
                 string message = "新版本未能正常启动，已恢复到 " + o.Version + "。设置和旧程序已保留。请等待修复版，或查看日志：\n" +
                     Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), o.AppName, "update-log.txt");
 #if !UPDATE_CI
-                Alert("更新已回退", message, true);
+                ui.BeginInvoke(DispatcherPriority.ApplicationIdle, new Action(delegate {
+                    if (!disposed) Alert("更新已回退", message, true);
+                }));
 #else
                 Log(message);
 #endif
@@ -1410,6 +1455,21 @@ namespace BootAnimationUpdate
             var current = UpdateCore.ParseVersion(o.Version);
             if (current == null) { if (manual) Alert("没法检查更新", "读不到这个小程序自己的版本号。", true); return; }
             SetBusy("正在检查更新…");
+            W.Window checking = null;
+            DispatcherTimer delay = null;
+            if (manual && !Testing)
+            {
+                delay = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(350) };
+                delay.Tick += delegate {
+                    delay.Stop();
+                    if (disposed) return;
+                    var hide = Button("转到后台", false);
+                    checking = Panel("正在检查更新…", new C.ProgressBar { Height = 8, IsIndeterminate = true }, hide);
+                    hide.Click += delegate { checking.Close(); };
+                    checking.Show();
+                };
+                delay.Start();
+            }
             string feed = FeedFile;
             var opts = o;
             var th = new Thread(delegate ()
@@ -1417,7 +1477,11 @@ namespace BootAnimationUpdate
                 ReleaseInfo r = null; string err = null;
                 try { r = UpdateCore.PickLatest(feed != null ? UpdateCore.ParseReleases(File.ReadAllText(feed, Encoding.UTF8)) : UpdateCore.FetchReleases(opts), opts, feed != null); }
                 catch (Exception e) { err = e.Message; }
-                ui.BeginInvoke(new Action(delegate { CheckDone(manual, current, r, err); }));
+                ui.BeginInvoke(new Action(delegate {
+                    if (delay != null) delay.Stop();
+                    if (checking != null && checking.IsVisible) checking.Close();
+                    CheckDone(manual, current, r, err);
+                }));
             }) { IsBackground = true };
             th.Start();
         }
@@ -1453,8 +1517,10 @@ namespace BootAnimationUpdate
                 return;
             }
             Log("有新版本 " + r.Tag + "，现在是 " + o.Version);
+            bool failedBefore = S(st, "failedVersion") == r.Display;
+            if (!manual && failedBefore) { available = null; Refresh(); return; }
             available = r;
-            if (getAuto())
+            if (getAuto() && !failedBefore)
             {
                 pending = r.Display;
                 st["pendingVersion"] = pending;
@@ -1480,7 +1546,15 @@ namespace BootAnimationUpdate
                 SetBusy("等待确认…");
                 try { accepted = Dialog("发现新版本 " + r.Display, ConfirmText(r), true); }
                 finally { SetBusy(null); }
-                if (!accepted) { Log("用户选择以后再说"); return; }
+                if (!accepted)
+                {
+                    Log("用户选择以后再说");
+#if UPDATE_CI
+                    if (Testing && Environment.GetEnvironmentVariable("AIBA_CI_DIALOG") == "cancel")
+                        ui.BeginInvoke(DispatcherPriority.ApplicationIdle, new Action(Request));
+#endif
+                    return;
+                }
             }
             Log("用户选择更新到 " + r.Tag);
             Install(r);
@@ -1489,6 +1563,8 @@ namespace BootAnimationUpdate
         string ConfirmText(ReleaseInfo r)
         {
             var sb = new StringBuilder();
+            if (S(LoadState(), "failedVersion") == r.Display)
+                sb.Append("这个版本上次未能启动，已自动回退。建议等待修复版。\n\n");
             sb.Append("当前版本 " + o.Version + "   →   " + r.Display +
                 (r.AssetSize > 0 ? "     约 " + Math.Max(1, (int)Math.Round(r.AssetSize / 1048576.0)) + " MB" : "") +
                 "\n\n安装时会短暂关闭并重启开机动画，正在使用的应用不会退出。设置将保留，并尝试恢复背景。");
@@ -1543,6 +1619,16 @@ namespace BootAnimationUpdate
                 string err = null;
                 try { Prepare(r, work, allowFile, token); }
                 catch (Exception e) { err = e is UpdateException ? e.Message : e.ToString(); }
+                if ((token.IsCancellationRequested || err != null) && Directory.Exists(work))
+                {
+                    for (int retry = 0; retry < 12; retry++)
+                    {
+                        try { new UpdateTree(work, o.AppName).DiscardPreparation(); break; }
+                        catch (IOException) { Thread.Sleep(250); }
+                        catch (UnauthorizedAccessException) { Thread.Sleep(250); }
+                        catch (Exception ex) { Log("无法清理准备目录：" + ex.Message); break; }
+                    }
+                }
                 ui.BeginInvoke(new Action(delegate { Prepared(r, work, err); }));
             }) { IsBackground = true };
             th.Start();
@@ -1558,29 +1644,30 @@ namespace BootAnimationUpdate
             token.ThrowIfCancellationRequested();
             UpdateWorker.Create(tree, InstallDir);
             string zip = Path.Combine(work, o.AssetName);
-#if UPDATE_CI
-            if (allowFile && Environment.GetEnvironmentVariable("AIBA_CI_DIALOG") == "cancel")
-            {
-                ui.Invoke(DispatcherPriority.ApplicationIdle, new Action(delegate {
-                    Capture(progressWindow, "update-progress");
-                    progressWindow.Hide();
-                    Request();
-                    if (progressWindow.IsVisible) stopButton.RaiseEvent(new W.RoutedEventArgs(C.Button.ClickEvent));
-                }));
-            }
-#endif
             UpdateCore.Download(r.AssetUrl, zip, allowFile, delegate (double p)
             {
                 Stage(p < 0 ? "已下载 " + (-p).ToString("0.0") + " MB" : "正在下载更新   " + (int)(p * 100) + "%", p * 100);
+#if UPDATE_CI
+                if (allowFile && p > 0 && p < 1 && Environment.GetEnvironmentVariable("AIBA_CI_DIALOG") == "cancel")
+                {
+                    ui.Invoke(DispatcherPriority.ApplicationIdle, new Action(delegate {
+                        Log("下载中取消");
+                        Capture(progressWindow, "update-progress");
+                        progressWindow.Hide();
+                        Request();
+                        if (progressWindow.IsVisible) stopButton.RaiseEvent(new W.RoutedEventArgs(C.Button.ClickEvent));
+                    }));
+                }
+#endif
             }, token, r.AssetSize);
             token.ThrowIfCancellationRequested();
             Stage("正在校验安装包…", -1);
-            string got = UpdateCore.Sha256Of(zip);
+            string got = UpdateCore.Sha256Of(zip, token);
             if (got != r.Sha256) throw new UpdateException("sha256 是 " + got + "，和发布里的 " + r.Sha256 + " 对不上");
             string x = Path.Combine(work, "x");
             token.ThrowIfCancellationRequested();
             Stage("正在解压更新…", -1);
-            UpdateCore.SafeExtract(zip, x);
+            UpdateCore.SafeExtract(zip, x, token);
             File.Delete(zip);
             string package = Path.Combine(x, o.PackageDir);
             string script = Path.Combine(package, "update.ps1");
@@ -1602,7 +1689,7 @@ namespace BootAnimationUpdate
 #endif
             token.ThrowIfCancellationRequested();
             Stage("正在编译新版本，请稍候…", -1);
-            int code = RunPowerShell(script, buildArgs, 600, out output);
+            int code = RunPowerShell(script, buildArgs, 600, token, out output);
             Log("编译新版本：退出码 " + code + (output.Length > 0 ? "\r\n" + output.TrimEnd() : ""));
             if (code != 0) throw new UpdateException("新版本编译失败（退出码 " + code + "）");
             token.ThrowIfCancellationRequested();
@@ -1611,13 +1698,13 @@ namespace BootAnimationUpdate
             if (v == null || UpdateCore.Compare(v, r.Version) != 0)
                 throw new UpdateException("编出来的程序版本是 " + UpdateCore.Show(v) + "，和 " + r.Tag + " 对不上");
             foreach (string rel in required)
-                if (UpdateCore.Sha256Of(Path.Combine(package, rel)) != UpdateCore.Sha256Of(Path.Combine(stage, rel)))
+                if (UpdateCore.Sha256Of(Path.Combine(package, rel), token) != UpdateCore.Sha256Of(Path.Combine(stage, rel), token))
                     throw new UpdateException("暂存文件不完整 " + rel);
             if (aio && UpdateCore.Sha256Of(Path.Combine(stage, "src", "app.config")) !=
                 UpdateCore.Sha256Of(Path.Combine(stage, o.AppName + ".exe.config")))
                 throw new UpdateException("缺少运行配置");
             Directory.Delete(x, true);
-            tree.Prepare();
+            tree.Prepare(token);
         }
 
         void Prepared(ReleaseInfo r, string work, string err)
@@ -1628,7 +1715,7 @@ namespace BootAnimationUpdate
             {
                 EndProgress();
                 SetBusy(null);
-                try { tree.DiscardPreparation(); } catch (Exception ex) { Log("未清理更新现场：" + ex.Message); }
+                if (Directory.Exists(work)) try { tree.DiscardPreparation(); } catch (Exception ex) { Log("未清理更新现场：" + ex.Message); }
                 if (cancelled)
                 {
                     Log("用户已取消更新");
@@ -1653,7 +1740,7 @@ namespace BootAnimationUpdate
             {
                 handedOff = false; EndProgress();
                 SetBusy(null);
-                try { tree.DiscardPreparation(); } catch (Exception ex) { Log("未清理更新现场：" + ex.Message); }
+                if (Directory.Exists(work)) try { tree.DiscardPreparation(); } catch (Exception ex) { Log("未清理更新现场：" + ex.Message); }
                 Log("启动恢复助手失败：" + e.Message);
                 Alert("更新失败", "无法启动更新助手，当前版本未更改。请检查开机启动项和安全软件的拦截记录。", true);
                 return;
@@ -1675,7 +1762,7 @@ namespace BootAnimationUpdate
             };
         }
 
-        static int RunPowerShell(string script, string args, int timeoutSec, out string output)
+        static int RunPowerShell(string script, string args, int timeoutSec, CancellationToken token, out string output)
         {
             var psi = PsInfo(script, args);
             psi.RedirectStandardOutput = true; psi.RedirectStandardError = true;
@@ -1686,7 +1773,17 @@ namespace BootAnimationUpdate
                 DataReceivedEventHandler h = delegate (object s, DataReceivedEventArgs e) { if (e.Data != null) lock (sb) { if (sb.Length < 20000) sb.AppendLine(e.Data); } };
                 p.OutputDataReceived += h; p.ErrorDataReceived += h;
                 p.Start(); p.BeginOutputReadLine(); p.BeginErrorReadLine();
-                if (!p.WaitForExit(timeoutSec * 1000)) { try { p.Kill(); } catch { } output = sb.ToString(); return -1; }
+                var elapsed = Stopwatch.StartNew();
+                while (!p.WaitForExit(200))
+                {
+                    if (!token.IsCancellationRequested && elapsed.Elapsed.TotalSeconds < timeoutSec) continue;
+                    // 只结束本次启动的构建进程，绝不按名称结束其他 PowerShell。
+                    try { p.Kill(); p.WaitForExit(5000); }
+                    catch (InvalidOperationException) { if (!p.HasExited) throw; }
+                    token.ThrowIfCancellationRequested();
+                    lock (sb) output = sb.ToString();
+                    return -1;
+                }
                 p.WaitForExit();
                 lock (sb) output = sb.ToString();
                 return p.ExitCode;

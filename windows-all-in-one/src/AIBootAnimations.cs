@@ -1221,6 +1221,8 @@ namespace AIBootAnimations
         MoonReveal moonReveal;
         Image moonStill;
         bool moonVideoEnded, moonPlaying, moonStillTried;
+        long moonStalledSince = -1;
+        double moonLastPosition;
         int styleFixes;
         MediaElement intro, loopA, loopB, activeLoop;
         // 换播放器时：新的那个真正出帧之前，旧的一直盖在上面（不然机器忙的时候会闪黑）
@@ -2328,7 +2330,7 @@ namespace AIBootAnimations
         void AdvanceMoon(double t)
         {
             if (moonReveal == null || paused || phase == Phase.Ending || phase == Phase.Done) return;
-            if (t < MoonReveal.Start - .7 && !moonVideoEnded) return;
+            if (!moonReveal.Started && t < MoonReveal.Start - .7 && !moonVideoEnded) return;
             if (config.StaticBackground && !moonStillTried)
             {
                 moonStillTried = true;
@@ -2371,7 +2373,21 @@ namespace AIBootAnimations
                 try { Snapshot(path); }
                 catch (Exception ex) { Log.W("斜光截图失败：" + ex.Message); }
             }
-            if (moonVideoEnded && moonReveal.Complete) IntroEnded();
+            if (!moonReveal.Complete) return;
+            if (moonVideoEnded) { IntroEnded(); return; }
+            // 正常情况下仍等原片 MediaEnded。只有透明揭幕已结束、未暂停且
+            // 原片播放位置连续停滞三秒才收尾，避免 WPF 丢事件后永久困在开屏。
+            long now = clock.ElapsedMilliseconds;
+            if (moonStalledSince < 0 || Math.Abs(t - moonLastPosition) > .001)
+            {
+                moonStalledSince = now;
+                moonLastPosition = t;
+            }
+            else if (now - moonStalledSince >= 3000)
+            {
+                Log.W("[moon-end-stalled] 揭幕已完成，开屏位置停滞 " + t + "s，按结束处理");
+                IntroEnded();
+            }
         }
 
         void ClearMoon()
@@ -2964,7 +2980,7 @@ namespace AIBootAnimations
             bool autoDefer = !introGone || (retiring != null && !(paused && styleRetire)) || swapFrom != null || handoffPending;
             bool want = autoHidden || (userPaused && !handoffPending) || (active != 0 && !autoDefer);
             if (want == paused) return;
-            if (moonReveal != null) moonReveal.Pause(want);
+            if (moonReveal != null) { moonStalledSince = -1; moonReveal.Pause(want); }
             if (want)
             {
                 if (swapFrom != null && swapFrom != intro) FinishSwap();   // 正在接缝：先接完（开屏还盖着等循环出帧时留它盖着，继续后再撤）
@@ -3719,7 +3735,6 @@ namespace AIBootAnimations
                 delegate (bool v) { ReloadSettings(); Settings.AutoCheckUpdates = v; Settings.Save(); },
                 delegate { return ResumeArgs(true); },
                 delegate { Quit(); });
-            u.ShowSettings = OpenSettings;
 #if UPDATE_CI
             u.FeedFile = Arg("--update-feed");
             u.AutoYes = Has("--update-yes");

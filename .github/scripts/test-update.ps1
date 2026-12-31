@@ -167,17 +167,15 @@ $env:AIBA_CI_SHOTS = Join-Path (Get-Location).Path 'out'
 New-Item -ItemType Directory -Force -Path $env:AIBA_CI_SHOTS | Out-Null
 $longFeed = Write-Feed '99.0.1' $zip $longBody $null
 try {
-  foreach ($action in @('later','cancel')) {
-    $env:AIBA_CI_DIALOG = $action
-    $from = @(LogLines).Count
-    Start-Process $exe -ArgumentList "--update-feed `"$longFeed`"" | Out-Null
-    $outcome = if ($action -eq 'later') { '用户选择以后再说' } else { '用户已取消更新' }
-    if (-not (Wait-Log $from $outcome 55)) { Fail "dialog action failed: $action" }
-    if (-not (Wait-Log $from '确认窗口可见 True' 5)) { Fail 'buttons or scrolling missing' }
-    if ((Ver $exe) -ne $v0 -or ((Get-ItemProperty $runKey -Name $App).$App -ne $reg0)) { Fail 'cancel changed current install' }
-    if (@(Get-ChildItem (Split-Path $dest -Parent) -Force -Directory | Where-Object { $_.Name -like ".$App-update-*" }).Count) { Fail 'cancel left temporary directory' }
-    Stop-App
+  $env:AIBA_CI_DIALOG = 'later'
+  $from = @(LogLines).Count
+  Start-Process $exe -ArgumentList "--update-feed `"$longFeed`"" | Out-Null
+  foreach ($outcome in @('用户选择以后再说', '下载中取消', '用户已取消更新')) {
+    if (-not (Wait-Log $from $outcome 55)) { Fail "dialog action failed: $outcome" }
   }
+  if (@(LogLines | Select-Object -Skip $from | Where-Object { $_.Contains('确认窗口可见 True') }).Count -ne 2) { Fail 'did not reopen long notes in the same session' }
+  if ((Ver $exe) -ne $v0 -or ((Get-ItemProperty $runKey -Name $App).$App -ne $reg0)) { Fail 'cancel changed current install' }
+  if (@(Get-ChildItem (Split-Path $dest -Parent) -Force -Directory | Where-Object { $_.Name -like ".$App-update-*" }).Count) { Fail 'cancel left temporary directory' }
   Write-Host 'OK: scrollable confirmation, defer, progress cancel, install intact'
 } finally {
   Remove-Item Env:AIBA_CI_SHOTS -ErrorAction SilentlyContinue
@@ -258,6 +256,7 @@ try {
 $oldHash = (Get-FileHash -LiteralPath $exe).Hash
 function Check-Rollback([int]$from) {
   if (-not (Wait-Log $from '更新已回退' 180)) { Fail 'no rollback confirmation from previous app' }
+  if ((Get-Content $state -Raw -Encoding UTF8 | ConvertFrom-Json).pendingVersion) { Fail 'red dot still points to a rolled-back version' }
   if ((Get-FileHash -LiteralPath $exe).Hash -ne $oldHash) { Fail 'previous executable not restored' }
   if ((Get-ItemProperty $runKey -Name $App).$App -ne $reg0) { Fail 'Run not restored' }
   if ([IO.File]::ReadAllText($locked) -ne 'keep') { Fail 'lost user file' }
@@ -289,6 +288,37 @@ Check-Rollback $from
 Write-Host 'OK: locked file, early exit and interrupted swap'
 
 
+# 已写入 committed 但未恢复启动项时中断。模拟重新登录，不沿用新版的进程状态。
+Stop-App
+$zip6 = Make-Pkg '99.5.0'
+$feed6 = Write-Feed '99.5.0' $zip6 '- recovery after commit' $null
+$env:AIBA_CI_INTERRUPT = 'after-commit'
+try { $from = Run-Update $feed6 } finally { Remove-Item Env:AIBA_CI_INTERRUPT }
+$until = (Get-Date).AddSeconds(240)
+$commitHelper = $null
+do {
+  Start-Sleep 1
+  $entry = (Get-ItemProperty $runKey -Name $App).$App
+  if ($entry -match '^"([^"]+\\recover\.exe)" --recover-update$') {
+    $candidate = $Matches[1]
+    $txn = Split-Path $candidate -Parent
+    if ((Test-Path -LiteralPath (Join-Path $txn 'committed')) -and
+        (Select-String -LiteralPath $ulog -SimpleMatch 'CI after-commit' -Quiet -ErrorAction SilentlyContinue)) {
+      $commitHelper = $candidate
+      break
+    }
+  }
+} while ((Get-Date) -lt $until)
+if (-not $commitHelper -or (Get-FileHash -LiteralPath $commitHelper).Hash -ne $oldHash) { Fail 'missing committed recovery helper' }
+Stop-App
+$from = @(LogLines).Count
+Start-Process -FilePath $commitHelper -ArgumentList '--recover-update' | Out-Null
+if (-not (Wait-Log $from '已更新到 99.5.0' 90)) { Fail 'no success after committed recovery' }
+if ((Ver $exe) -ne '99.5.0' -or ((Get-ItemProperty $runKey -Name $App).$App -ne $reg0)) { Fail 'bad committed install' }
+$until = (Get-Date).AddSeconds(90)
+while ((Test-Path -LiteralPath $txn) -and (Get-Date) -lt $until) { Start-Sleep 1 }
+if (Test-Path -LiteralPath $txn) { Fail 'committed recovery work left behind' }
+Write-Host 'OK: post-commit recovery, announcement and cleanup'
 Stop-App
 Dump
 
